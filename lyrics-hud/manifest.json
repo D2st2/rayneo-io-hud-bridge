@@ -1,6 +1,6 @@
 {
   "package": "com.tzu.lyricshud",
-  "version": "0.3.2+1",
+  "version": "0.3.3+1",
   "name": "@string/app_name",
   "lang": "system",
   "icon": "res/app_icon.svg",

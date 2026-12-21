@@ -275,7 +275,7 @@ export class GlassesScene extends UIScene {
         keyStr === ' ' ||
         keyStr === 'space'
       ) {
-        hudStore.handleDialPress()
+        hudStore.handleDialPress('key')
         return
       }
       if (
@@ -305,7 +305,7 @@ export class GlassesScene extends UIScene {
       }
 
       if (code === 10 || code === 13 || code === 23 || code === 32 || code === 66) {
-        hudStore.handleDialPress()
+        hudStore.handleDialPress('key')
         return
       }
       if (code === 9 || code === 18 || code === 22 || code === 39 || code === 40) {
@@ -341,7 +341,7 @@ export class GlassesScene extends UIScene {
           hudStore.handleDialStep(dx > 0 ? 'next' : 'prev')
         } else if (Math.abs(dx) < 16 && Math.abs(dy) < 16) {
           hudStore.recordKeyDebug('Tap')
-          hudStore.handleDialPress()
+          hudStore.handleDialPress('touch')
         }
       } else if (event.phase === 'cancel') {
         this.touchTracking = false
@@ -368,7 +368,7 @@ export class GlassesScene extends UIScene {
       })
       .onClick(() => {
         hudStore.recordKeyDebug('Click')
-        hudStore.handleDialPress()
+        hudStore.handleDialPress('click')
       })
   }
 }

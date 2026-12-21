@@ -87,11 +87,11 @@ export class LyricsHudStore {
 
   readonly prevLyric = state('')
   readonly currentLyric = state('打开手机「连电脑」或「歌单」即可显示歌词')
-  readonly nextLyric = state('右镜腿滚轮前后切歌 · 按下暂停')
+  readonly nextLyric = state('滚轮切歌 · 单击暂停 · 双击进看板')
   readonly next2Lyric = state('')
   readonly next3Lyric = state('')
-  readonly hudSubLine = state('右镜腿滚轮前后切歌 · 按下暂停')
-  readonly hudHint = state('滚轮 切歌 · 按下 暂停')
+  readonly hudSubLine = state('滚轮切歌 · 单击暂停 · 双击进看板')
+  readonly hudHint = state('滚轮 切歌 · 单击 暂停 · 双击 看板')
   readonly hudOpacity = state(1.0)
 
   // Layout & typography reactive states (no conditional UI branches needed!)
@@ -226,6 +226,10 @@ export class LyricsHudStore {
 
   private qrImageTask: ImageLoadTask | null = null
   private lastWheelActionMs = 0
+  private lastDirectPressMs = 0
+  private lastAcceptedPressMs = 0
+  private lastModeSwitchMs = 0
+  private pendingSinglePressTimer: Timeout | null = null
   private initialized = false
 
   async init(): Promise<void> {
@@ -1001,10 +1005,18 @@ export class LyricsHudStore {
     this.lastKeyDebug.set(`按键调试：${desc}`)
   }
 
+  private clearPendingSinglePress(): void {
+    if (this.pendingSinglePressTimer) {
+      timers.clearTimeout(this.pendingSinglePressTimer)
+      this.pendingSinglePressTimer = null
+    }
+  }
+
   handleDialStep(direction: 'next' | 'prev'): void {
     const now = performance.now()
     if (now - this.lastWheelActionMs < 320) return
     this.lastWheelActionMs = now
+    this.clearPendingSinglePress()
 
     const effective = this.settings.invertWheel
       ? (direction === 'next' ? 'prev' : 'next')
@@ -1024,21 +1036,45 @@ export class LyricsHudStore {
     else void this.prevTrack()
   }
 
-  handleDialPress(): void {
+  handleDialPress(source: 'key' | 'touch' | 'click' = 'key'): void {
     const now = performance.now()
-    if (now - this.lastWheelActionMs < 220) return
-    this.lastWheelActionMs = now
+
+    // Deduplicate click fallback fired by framework alongside KeyEvent/TouchEvent for the same tap
+    if (source === 'click' && now - this.lastDirectPressMs < 150) return
+    if (source !== 'click') this.lastDirectPressMs = now
+
+    // Ignore mechanical switch bounce within 95ms
+    if (now - this.lastAcceptedPressMs < 95) return
+    this.lastAcceptedPressMs = now
 
     this.hudOpacity.set(1.0)
     this.headUpVisible = true
     this.headDownSinceMs = 0
 
+    // In Monitor mode: single click immediately returns to Lyrics (and suppresses trailing 2nd click of a double-tap)
     if (this.hudViewMode.get() === 'monitor') {
+      this.clearPendingSinglePress()
+      this.lastModeSwitchMs = now
       this.setHudViewMode('lyrics')
       return
     }
 
-    void this.togglePlayPause()
+    // Ignore trailing second click right after returning from Monitor -> Lyrics
+    if (now - this.lastModeSwitchMs < 450) return
+
+    // In Lyrics mode: double-click (< 380ms) enters Monitor HUD; single-click toggles play/pause
+    if (this.pendingSinglePressTimer) {
+      this.clearPendingSinglePress()
+      this.lastModeSwitchMs = now
+      this.recordKeyDebug('DoublePress -> Monitor')
+      this.setHudViewMode('monitor')
+      return
+    }
+
+    this.pendingSinglePressTimer = timers.setTimeout(() => {
+      this.pendingSinglePressTimer = null
+      void this.togglePlayPause()
+    }, 380)
   }
 
   async nextTrack(): Promise<void> {
@@ -1337,6 +1373,7 @@ export class LyricsHudStore {
     const next = order[(idx + delta + order.length) % order.length]
     this.monitorPage.set(next)
     this.renderMonitorHud()
+    this.syncMonitorPillColors()
   }
 
   requestMonitorRefresh(): void {
@@ -1611,7 +1648,7 @@ export class LyricsHudStore {
 
   private resetDefaultHint(): void {
     this.hintFlashing = false
-    this.hudHint.set(this.latestMonitorTicker || '滚轮 切歌 · 按下 暂停/播放')
+    this.hudHint.set(this.latestMonitorTicker || '滚轮 切歌 · 单击 暂停 · 双击 看板')
   }
 
   private flashHint(text: string): void {

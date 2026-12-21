@@ -340,7 +340,7 @@ function PcBridgePage(scrollHeight: State<number>): UI {
       Space(12),
       Card({ padding: 16, backgroundColor: C.surface }, [
         Text({
-          str: '桌面协同说明\n· 电脑播放 QQ 音乐（开启 SMTC），耳机连电脑听歌，镜片实时同步五行歌词\n· 歌词底部常驻 Codex 5h/周剩余额度与 Antigravity 状态\n· 电脑看板：http://127.0.0.1:17921/',
+          str: '桌面协同与镜腿手势\n· 歌词页：滚轮切歌 · 单击暂停/播放 · 双击进入进度额度看板\n· 看板页：滚轮切总览 / Codex / AGY · 单击回到歌词页\n· 电脑播放 QQ 音乐（开启 SMTC），耳机连电脑听歌，镜片实时同步五行歌词',
           maxLines: 6,
         }).style({
           width: Dimension.percent(1.0),
