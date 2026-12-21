@@ -141,12 +141,19 @@ export class LyricsHudStore {
   readonly pcConnected = state(false)
   readonly pcStatusText = state('未连接电脑 · 电脑运行 pc-bridge/start.bat 后扫码配对')
 
-  // Single-Page Glasses Bottom Detailed Codex & Antigravity Dock States
-  readonly hudCodexLine = state('Codex · 等待连接电脑（5h / 周额度）')
+  // Single-Page Glasses Bottom 3-Layer Dock States (Codex Quota + AGY Quota + Live Tasks Bar)
+  readonly hudCodexLine = state('Codex  等待连接电脑（5h / 周额度）')
   readonly hudCodexRight = state('—')
   readonly hudCodexColor = state(0x9dc2b6)
-  readonly hudAgyLine = state('AGY · 等待连接电脑（实时进度 & 今日用量）')
+  readonly hudAgyLine = state('AGY  等待连接电脑（5h / 周额度）')
+  readonly hudAgyRight = state('空闲')
   readonly hudAgyColor = state(0x9aaec2)
+  readonly hudTaskLeft = state('任务：等待同步本机 Agent 状态...')
+  readonly hudTaskRight = state('')
+  readonly hudTaskLeftWidth = state(368)
+  readonly hudTaskRightWidth = state(134)
+  readonly hudTaskLeftColor = state(0x7c90a4)
+  readonly hudTaskRightColor = state(0x7c90a4)
   readonly monClock = state('--:--')
 
   // Phone Monitor Page detailed states
@@ -1340,31 +1347,34 @@ export class LyricsHudStore {
     }
     this.codexSessions.set(Array.isArray(codex.sessions) ? (codex.sessions as CodexSessionRow[]) : [])
 
-    // Format detailed Codex HUD row (status/session + 5h with reset + 7d with reset + CTX %)
+    // Layer 1: Pure Codex Quota Row (never crowded by long task names!)
+    const codexList = Array.isArray(codex.sessions) ? (codex.sessions as CodexSessionRow[]) : []
+    const codexRunningList = codexList.filter(s => s.running)
     if (!codex.available) {
-      this.hudCodexLine.set('Codex · 未检测到本机会话')
+      this.hudCodexLine.set('Codex  未检测到本机会话')
       this.hudCodexRight.set('—')
       this.hudCodexColor.set(0x7c948c)
     } else {
-      const sessionTag = cRunning
-        ? `▶${truncateVisual(cStage, 8)}`
-        : active
-          ? `·${truncateVisual(String(active.title || active.project || '空闲'), 12)}`
-          : '·空闲'
       const q5 = p5 ? `5h剩${rem5}%${reset5 ? `(${reset5})` : ''}` : '5h--'
       const q7 = p7 ? `周剩${rem7}%${reset7 ? `(${reset7})` : ''}` : '周--'
-      this.hudCodexLine.set(`Codex${sessionTag} · ${q5}  ${q7}`)
-      this.hudCodexRight.set(active ? `CTX ${Number(active.ctxPct || 0)}%` : (cPlan || '—'))
+      this.hudCodexLine.set(`Codex  ${q5}   ${q7}`)
+      const ctxPart = active ? `CTX ${Number(active.ctxPct || 0)}%` : (cPlan || '')
+      this.hudCodexRight.set(
+        cRunning
+          ? `▶${truncateVisual(cStage, 6)}${active ? ` ${Number(active.ctxPct || 0)}%` : ''}`
+          : (ctxPart ? `空闲 · ${ctxPart}` : '空闲'),
+      )
       this.hudCodexColor.set(cRunning ? 0x02e5a0 : 0x9dc2b6)
     }
 
-    // === Antigravity Data (Phone Cards + Detailed Single-Line Glasses Dock + Dual Bars) ===
+    // === Antigravity Data (Phone Cards + Pure AGY Quota Row + Dual Bars) ===
     const ag = (snap.antigravity || {}) as Record<string, unknown>
     const agRunning = Boolean(ag.running)
     const agCount = Number(ag.runningCount || 0)
     const todayTurns = Number(ag.todayTurns || 0)
     const todayOutTok = Number(ag.todayOutputTokens || 0)
     const agActive = ag.activeConversation as AgConversationRow | null | undefined
+    const agList = Array.isArray(ag.conversations) ? (ag.conversations as AgConversationRow[]) : []
     const ag5 = ag.primary as Record<string, unknown> | null | undefined
     const ag7 = ag.secondary as Record<string, unknown> | null | undefined
     const agRem5 = ag5 ? Number(ag5.remainingPercent || 0) : 0
@@ -1401,36 +1411,82 @@ export class LyricsHudStore {
       `今日累计：${todayTurns} 轮 · 输出 ${this.fmtTok(todayOutTok)} tokens`,
     )
     this.agQuotaNote.set(String(ag.quotaNote || '安装官方 agy CLI 并登录后自动显示 5h / 周剩余额度'))
-    this.agConversations.set(Array.isArray(ag.conversations) ? (ag.conversations as AgConversationRow[]) : [])
+    this.agConversations.set(agList)
 
-    // Format detailed AGY HUD row (real 5h & 7d quota + live task/status)
+    // Layer 2: Pure AGY Quota Row + Running Count (never crowded by long task names!)
     const hasAgQuota = Boolean(ag5 || ag7)
     if (hasAgQuota) {
-      const taskTag = agActive
-        ? `${agRunning ? '▶' : '·'}${truncateVisual(String(agActive.title || '对话'), 12)}`
-        : (agRunning ? '▶运行中' : '·空闲')
       const aq5 = ag5 ? `5h剩${agRem5}%${agReset5 ? `(${agReset5})` : ''}` : '5h--'
       const aq7 = ag7 ? `周剩${agRem7}%${agReset7 ? `(${agReset7})` : ''}` : '周--'
-      this.hudAgyLine.set(`AGY${taskTag} · ${aq5}  ${aq7}`)
+      this.hudAgyLine.set(`AGY    ${aq5}   ${aq7}`)
+      this.hudAgyRight.set(agRunning ? `▶运行×${agCount}` : `今日${todayTurns}轮`)
       this.hudAgyColor.set(agRunning ? 0xc8baff : 0xaabbe0)
-    } else if (!ag.available || !agActive) {
-      this.hudAgyLine.set(`AGY · 暂无活跃对话 · 今日${todayTurns}轮`)
-      this.hudAgyColor.set(0x7c90a4)
     } else {
-      const shortTitle = truncateVisual(String(agActive.title || '对话'), 14)
-      const stepStr = agActive.stepIndex > 0 ? `第${agActive.stepIndex}步` : ''
-      const tokStr = this.fmtTok(todayOutTok)
-      if (agRunning) {
-        const toolStr = truncateVisual(String(agActive.lastTool || '思考中'), 12)
-        const parts = [`AGY▶${shortTitle}`, toolStr, stepStr, `${todayTurns}轮`].filter(Boolean)
-        this.hudAgyLine.set(parts.join(' · '))
-        this.hudAgyColor.set(0xc8baff)
-      } else {
-        const modelStr = truncateVisual(String(agActive.model || 'AGY'), 10)
-        const parts = [`AGY·${shortTitle}`, modelStr, stepStr, `今日${todayTurns}轮/${tokStr}`].filter(Boolean)
-        this.hudAgyLine.set(parts.join(' · '))
-        this.hudAgyColor.set(0x9aaec2)
+      this.hudAgyLine.set(`AGY    今日 ${todayTurns} 轮 · 输出 ${this.fmtTok(todayOutTok)}`)
+      this.hudAgyRight.set(agRunning ? `▶运行×${agCount}` : '空闲')
+      this.hudAgyColor.set(agRunning ? 0xc8baff : 0x7c90a4)
+    }
+
+    // Layer 3: Dedicated Full-Width Live Tasks Bar (cleanly shows 1 full title OR 2 parallel running tasks!)
+    interface RunningTaskEntry {
+      engine: 'AGY' | 'Codex'
+      title: string
+      detail: string
+      color: number
+    }
+    const runningTasks: RunningTaskEntry[] = []
+    for (const c of agList) {
+      if (c.running) {
+        const tool = c.lastTool && c.lastTool !== '空闲' ? truncateVisual(c.lastTool, 12) : '运行中'
+        const step = c.stepIndex > 0 ? `${c.stepIndex}步` : ''
+        runningTasks.push({
+          engine: 'AGY',
+          title: String(c.title || '对话'),
+          detail: [tool, step].filter(Boolean).join('·'),
+          color: 0xd8ceff,
+        })
       }
+    }
+    for (const s of codexRunningList) {
+      runningTasks.push({
+        engine: 'Codex',
+        title: String(s.title || s.project || '会话'),
+        detail: `${s.stage || '运行中'}·${s.ctxPct}%`,
+        color: 0x6ef5c8,
+      })
+    }
+
+    if (runningTasks.length >= 2) {
+      // Two (or more) parallel running tasks -> balanced 250px + 250px full-title slots!
+      const t1 = runningTasks[0]
+      const t2 = runningTasks[1]
+      const extraSuffix = runningTasks.length > 2 ? ` +${runningTasks.length - 2}` : ''
+      this.hudTaskLeftWidth.set(250)
+      this.hudTaskRightWidth.set(250)
+      this.hudTaskLeft.set(`▶1 ${truncateVisual(t1.title, 34)}`)
+      this.hudTaskRight.set(`▶2 ${truncateVisual(t2.title, extraSuffix ? 28 : 34)}${extraSuffix}`)
+      this.hudTaskLeftColor.set(t1.color)
+      this.hudTaskRightColor.set(t2.color)
+    } else if (runningTasks.length === 1) {
+      // Single running task -> wide 366px full title + 136px live tool/step right badge!
+      const t1 = runningTasks[0]
+      this.hudTaskLeftWidth.set(366)
+      this.hudTaskRightWidth.set(136)
+      this.hudTaskLeft.set(`▶ ${t1.engine} · ${truncateVisual(t1.title, 48)}`)
+      this.hudTaskRight.set(t1.detail)
+      this.hudTaskLeftColor.set(t1.color)
+      this.hudTaskRightColor.set(t1.color)
+    } else {
+      // All idle -> show most recent task cleanly + today's output stats
+      const recentTitle = agActive?.title || active?.title || ''
+      this.hudTaskLeftWidth.set(350)
+      this.hudTaskRightWidth.set(152)
+      this.hudTaskLeft.set(
+        recentTitle ? `空闲 · 最近: ${truncateVisual(String(recentTitle), 40)}` : '全部 Agent 空闲',
+      )
+      this.hudTaskRight.set(`今日 ${todayTurns}轮 · 出${this.fmtTok(todayOutTok)}`)
+      this.hudTaskLeftColor.set(0x7c90a4)
+      this.hudTaskRightColor.set(0x7c90a4)
     }
   }
 

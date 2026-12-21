@@ -13,7 +13,7 @@
 
 直接从右侧 **[Releases](https://github.com/D2st2/rayneo-io-hud-bridge/releases)** 下载对应版本的两个文件（无需在电脑上安装 Node.js 或 Flutter）：
 
-1. **电脑端**：下载并解压 `RayNeo-HUD-Portable-v0.4.0.zip`（内置独立 `node.exe` 运行时与 VC++ 依赖库），双击 `rayneo_hud_desktop.exe` 运行。首次启动允许防火墙的局域网访问即可。
+1. **电脑端**：下载并解压 `RayNeo-HUD-Portable-v0.4.1.zip`（内置独立 `node.exe` 运行时与 VC++ 依赖库），双击 `rayneo_hud_desktop.exe` 运行。首次启动允许防火墙的局域网访问即可。
 2. **手机 / 眼镜端**：将包内附带（或 Release 中单独提供）的 `lyrics-hud.rpk` 传到手机，在 **RayNeo Park App → 开发者工具（DevTool）→ 导入 RPK** 安装并打开。
 3. **局域网扫码配对**：确保手机和电脑处于同一 Wi-Fi / 热点，在手机端切到 **「连电脑」**，扫描电脑端主界面显示的配对二维码即可自动连接（连一次自动记住，后续打开自动重连）。
 4. **QQ 音乐设置**：打开电脑版 QQ 音乐播放歌曲（若未识别，请在 QQ 音乐设置中确认已开启系统媒体控制 / SMTC 支持）。

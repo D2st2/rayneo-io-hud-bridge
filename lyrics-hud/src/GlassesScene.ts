@@ -56,7 +56,7 @@ function UnifiedHudView(): UI {
           }),
         ]),
       ]).style({ width: Dimension.percent(1.0) }),
-      Space(4),
+      Space(3),
       Progress({ value: hudStore.progressValue, min: 0, max: 100 }).style({
         width: Dimension.percent(1.0),
         height: 3,
@@ -73,19 +73,19 @@ function UnifiedHudView(): UI {
         fontSize: hudStore.prevFontSize,
         textColor: HUD_COLORS.prevText,
       }),
-      Space(3),
+      Space(2),
       Text({ str: hudStore.currentLyric, maxLines: 2, align: 'center' }).style({
         width: Dimension.percent(1.0),
         fontSize: hudStore.mainFontSize,
         textColor: HUD_COLORS.mainText,
       }),
-      Space(4),
+      Space(3),
       Text({ str: hudStore.hudSubLine, maxLines: 1, align: 'center' }).style({
         width: Dimension.percent(1.0),
         fontSize: hudStore.subFontSize,
         textColor: hudStore.subColor,
       }),
-      Space(3),
+      Space(2),
       Text({ str: hudStore.next2Lyric, maxLines: 1, align: 'center' }).style({
         width: Dimension.percent(1.0),
         height: hudStore.extraRowHeight,
@@ -94,31 +94,29 @@ function UnifiedHudView(): UI {
       }),
     ]).style({ width: Dimension.percent(1.0) }),
 
-    // === Bottom Detailed Codex (5h + 7d + bars + CTX) & Antigravity + Clock Dock ===
+    // === Bottom 3-Layer Dock: Codex Quota + AGY Quota + Dedicated Full-Width Live Tasks ===
     Column({}, [
       Column({}, []).style({
         width: Dimension.percent(1.0),
         height: 1,
         backgroundColor: HUD_COLORS.divider,
       }),
-      Space(4),
+      Space(3),
 
-      // Row 1: Codex Detailed Status + 5h/7d Remaining + Reset + CTX
+      // Layer 1: Codex Pure Quota Row (5h + 7d + Reset) + Right Status/CTX
       Row({ align: 'center', justify: 'between' }, [
         Text({ str: hudStore.hudCodexLine, maxLines: 1 }).style({
-          width: 422,
+          width: 386,
           fontSize: 12,
           textColor: hudStore.hudCodexColor,
         }),
         Text({ str: hudStore.hudCodexRight, maxLines: 1, align: 'end' }).style({
-          width: 82,
+          width: 118,
           fontSize: 12,
           textColor: HUD_COLORS.badgeText,
         }),
       ]).style({ width: Dimension.percent(1.0) }),
-      Space(3),
-
-      // Row 1b: Side-by-Side Slim Quota Bars (Left = 5h, Right = 7d Weekly)
+      Space(2),
       Row({ align: 'center', justify: 'between' }, [
         Progress({ value: hudStore.codex5hPct, min: 0, max: 100 }).style({
           width: 248,
@@ -133,24 +131,30 @@ function UnifiedHudView(): UI {
           fillColor: HUD_COLORS.weekTrackFill,
         }),
       ]).style({ width: Dimension.percent(1.0) }),
-      Space(4),
+      Space(3),
 
-      // Row 2: Antigravity Live Task + 5h/7d Remaining + Clock
+      // Layer 2: Antigravity Pure Quota Row (5h + 7d + Reset) + Running Count + Clock
       Row({ align: 'center', justify: 'between' }, [
         Text({ str: hudStore.hudAgyLine, maxLines: 1 }).style({
-          width: 446,
+          width: 368,
           fontSize: 12,
           textColor: hudStore.hudAgyColor,
         }),
-        Text({ str: hudStore.monClock, maxLines: 1, align: 'end' }).style({
-          width: 56,
-          fontSize: 12,
-          textColor: HUD_COLORS.title,
-        }),
+        Row({ align: 'center' }, [
+          Text({ str: hudStore.hudAgyRight, maxLines: 1, align: 'end' }).style({
+            width: 82,
+            fontSize: 12,
+            textColor: 0xc8baff,
+          }),
+          Space(8),
+          Text({ str: hudStore.monClock, maxLines: 1, align: 'end' }).style({
+            width: 46,
+            fontSize: 12,
+            textColor: HUD_COLORS.title,
+          }),
+        ]),
       ]).style({ width: Dimension.percent(1.0) }),
-      Space(3),
-
-      // Row 2b: Side-by-Side Slim AGY Quota Bars (Left = Gemini 5h, Right = Gemini Weekly)
+      Space(2),
       Row({ align: 'center', justify: 'between' }, [
         Progress({ value: hudStore.ag5hPct, min: 0, max: 100 }).style({
           width: 248,
@@ -165,11 +169,26 @@ function UnifiedHudView(): UI {
           fillColor: HUD_COLORS.ag7dFill,
         }),
       ]).style({ width: Dimension.percent(1.0) }),
+      Space(4),
+
+      // Layer 3: Dedicated Full-Width Live Agent Tasks Bar (supports 1 full-title OR 2 parallel tasks cleanly!)
+      Row({ align: 'center', justify: 'between' }, [
+        Text({ str: hudStore.hudTaskLeft, maxLines: 1 }).style({
+          width: hudStore.hudTaskLeftWidth,
+          fontSize: 12,
+          textColor: hudStore.hudTaskLeftColor,
+        }),
+        Text({ str: hudStore.hudTaskRight, maxLines: 1, align: 'end' }).style({
+          width: hudStore.hudTaskRightWidth,
+          fontSize: 12,
+          textColor: hudStore.hudTaskRightColor,
+        }),
+      ]).style({ width: Dimension.percent(1.0) }),
     ]).style({ width: Dimension.percent(1.0) }),
   ]).style({
     width: Dimension.percent(1.0),
     height: Dimension.percent(1.0),
-    padding: { left: 16, right: 16, top: 6, bottom: 6 },
+    padding: { left: 16, right: 16, top: 5, bottom: 5 },
     backgroundColor: HUD_COLORS.bg,
   })
 }

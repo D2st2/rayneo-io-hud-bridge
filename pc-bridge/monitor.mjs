@@ -380,7 +380,7 @@ async function fetchAntigravityListFromApi() {
         'Connect-Protocol-Version': '1',
         'x-antigravity-csrf-token': csrf,
       },
-      body: JSON.stringify({ pageSize: 8, includeArchived: false }),
+      body: JSON.stringify({ pageSize: 12, includeArchived: false }),
       signal: AbortSignal.timeout(2500),
     });
     if (!res.ok) return null;
@@ -565,7 +565,7 @@ async function collectAntigravityStatus(nowMs = Date.now(), cachedQuota = null, 
   let totalTodayOutputTokens = 0;
 
   if (apiList && apiList.length > 0) {
-    for (const c of apiList.slice(0, 6)) {
+    for (const c of apiList.slice(0, 10)) {
       const id = String(c.id || '');
       const meta = localMeta.get(id);
       const title = String(c.annotations?.title || meta?.title || c.state?.summary?.slice(0, 28) || id.slice(0, 8));
@@ -603,14 +603,17 @@ async function collectAntigravityStatus(nowMs = Date.now(), cachedQuota = null, 
       }
     } catch {}
     dirs.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    for (const d of dirs.slice(0, 6)) {
+    for (const d of dirs.slice(0, 8)) {
       const tr = inspectTranscriptTail(brainDir, d.id, todayStartMs);
       if (!tr) continue;
       const meta = localMeta.get(d.id);
       totalTodayTurns += tr.todayTurns;
       totalTodayOutputTokens += tr.todayOutputTokens;
+      const hasDbStatus = Boolean(meta?.status);
       const dbRunning = Boolean(meta?.status && meta.status.includes('RUNNING'));
-      const recentlyActive = dbRunning || nowMs - tr.mtimeMs < 20_000 || tr.lastStatus === 'RUNNING';
+      const recentlyActive = hasDbStatus
+        ? (dbRunning || nowMs - tr.mtimeMs < 8_000)
+        : (nowMs - tr.mtimeMs < 15_000 || (tr.lastStatus === 'RUNNING' && nowMs - tr.mtimeMs < 30_000));
       conversations.push({
         id: d.id,
         title: meta?.title || `会话 ${d.id.slice(0, 8)}`,
@@ -624,6 +627,9 @@ async function collectAntigravityStatus(nowMs = Date.now(), cachedQuota = null, 
       });
     }
   }
+
+  // Always prioritize currently running conversations, then most recently updated
+  conversations.sort((a, b) => (Number(b.running) - Number(a.running)) || ((b.updatedAtMs || 0) - (a.updatedAtMs || 0)));
 
   const runningList = conversations.filter(c => c.running);
   const active = runningList[0] || conversations[0] || null;
@@ -657,7 +663,7 @@ async function collectAntigravityStatus(nowMs = Date.now(), cachedQuota = null, 
     todayOutputTokens: totalTodayOutputTokens,
     quotaNote,
     activeConversation: active,
-    conversations: conversations.slice(0, 4),
+    conversations: conversations.slice(0, 6),
   };
 }
 
