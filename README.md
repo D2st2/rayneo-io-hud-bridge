@@ -2,10 +2,10 @@
 
 不刷第三方固件、完全基于官方 **RayNeo Park rApp SDK** 的雷鸟 iO 抬头显示套件，配合 Windows 原生 **Flutter 桌面托盘客户端** 与本地 **Node.js 桥接服务**，在眼镜镜片上实时显示：
 
-- **QQ 音乐五行同步歌词**：通过 Windows 系统媒体控制（SMTC）零侵入读取当前播放歌曲与进度，多源匹配 LRC 歌词（QQ 音乐桌面端接口 / LRCLIB / 网易云兜底），电脑连耳机正常听歌，镜腿旋钮支持切歌与暂停/播放。
-- **Codex 实时进度与双窗口额度**：直接读取本机 `~/.codex/sessions/` 最新会话尾帧（零 API 消耗），同时展示 **5 小时窗口**与 **7 天周额度**剩余百分比、重置倒计时与上下文占比。
-- **Antigravity 实时进度与今日用量**：读取本机已公开的对话状态与本地会话摘要（`conversation_summaries.db` / `annotations` / `transcript.jsonl`），展示当前任务中文标题、模型、步数、状态与今日累计轮数 / 输出 token。
-- **Windows 原生托盘客户端（绿色免安装）**：Flutter 桌面端自动拉起并托管 `pc-bridge`，内置扫码配对二维码与实时看板，点击右上角 `×` 自动最小化到右下角系统托盘。
+- **单页合一 4 行 QQ 音乐同步歌词 + 双引擎额度 HUD**：镜片仅保留一个精简主页面，中间展示 4 行同步歌词（通过 Windows SMTC + QQ 音乐桌面端接口 / LRCLIB / 网易云兜底），镜腿滚轮切歌、单击暂停/播放（零冲突雷鸟系统双击唤醒 AI）。
+- **Codex 实时进度与双窗口额度**：直接读取本机 `~/.codex/sessions/` 最新会话尾帧（零 API 消耗），镜片底部实时展示 **5 小时窗口**与 **7 天周额度**剩余百分比、重置倒计时、上下文占比与双进度条。
+- **Antigravity 实时进度与官方真实剩余额度**：通过官方 Antigravity CLI（`agy usage --json`，60 秒后台节流缓存）读取 **Gemini 5 小时 / 7 天真实剩余百分比、重置倒计时**及 Claude/GPT 3P 额度，同时结合本地会话摘要（`conversation_summaries.db` / `annotations` / `transcript.jsonl`）展示中文任务标题、步数与今日用量。
+- **Windows 原生托盘客户端（绿色免安装）**：Flutter 桌面端自动拉起并托管 `pc-bridge`，内置扫码配对二维码与双引擎额度看板，点击右上角 `×` 自动最小化到右下角系统托盘。
 
 ---
 
@@ -13,20 +13,17 @@
 
 直接从右侧 **[Releases](https://github.com/D2st2/rayneo-io-hud-bridge/releases)** 下载对应版本的两个文件（无需在电脑上安装 Node.js 或 Flutter）：
 
-1. **电脑端**：下载并解压 `RayNeo-HUD-Portable-v0.3.3.zip`（内置独立 `node.exe` 运行时与 VC++ 依赖库），双击 `rayneo_hud_desktop.exe` 运行。首次启动允许防火墙的局域网访问即可。
+1. **电脑端**：下载并解压 `RayNeo-HUD-Portable-v0.4.0.zip`（内置独立 `node.exe` 运行时与 VC++ 依赖库），双击 `rayneo_hud_desktop.exe` 运行。首次启动允许防火墙的局域网访问即可。
 2. **手机 / 眼镜端**：将包内附带（或 Release 中单独提供）的 `lyrics-hud.rpk` 传到手机，在 **RayNeo Park App → 开发者工具（DevTool）→ 导入 RPK** 安装并打开。
 3. **局域网扫码配对**：确保手机和电脑处于同一 Wi-Fi / 热点，在手机端切到 **「连电脑」**，扫描电脑端主界面显示的配对二维码即可自动连接（连一次自动记住，后续打开自动重连）。
 4. **QQ 音乐设置**：打开电脑版 QQ 音乐播放歌曲（若未识别，请在 QQ 音乐设置中确认已开启系统媒体控制 / SMTC 支持）。
+5. **可选（开启 Antigravity 真实 5h / 周剩余百分比）**：在电脑 PowerShell 安装官方 `agy` CLI（`irm https://antigravity.google/cli/install.ps1 | iex`）并登录一次，桥接服务会自动每 60 秒调用官方 `agy usage --json` 同步真实额度。
 
-## 眼镜镜腿手势操作
+## 眼镜镜腿操作
 
-- **在歌词页**：
-  - **滚轮 / 左右滑**：切歌（上一首 / 下一首）
-  - **单击镜腿**：暂停 / 继续播放
-  - **双击镜腿**：切入进度额度看板（总览 / Codex / AGY）
-- **在看板页（总览 / Codex / AGY）**：
-  - **滚轮 / 左右滑**：在 **总览 ↔ Codex ↔ AGY** 三个视图间循环切换
-  - **单击镜腿**：立即返回歌词页
+- **滚轮 / 左右滑**：切歌（上一首 / 下一首）
+- **单击镜腿**：暂停 / 继续播放
+- 镜片采用单页合一设计，无需切页，彻底避免与雷鸟 iO 系统双击唤醒自带 AI 冲突。
 
 ---
 
@@ -101,7 +98,7 @@ flutter build windows --release
 ## 已知平台边界说明
 
 - **眼镜电量显示**：当前官方 `@rayneo/rapp-pack@1.0.0` SDK 尚未提供读取眼镜剩余电量的只读接口，因此镜片端右下角当前展示实时系统时钟，相关诉求已记录在 [RAYNEO_OFFICIAL_FEEDBACK.md](./RAYNEO_OFFICIAL_FEEDBACK.md)。
-- **Antigravity 剩余额度百分比**：Antigravity 官方暂未向本地暴露剩余配额百分比接口，本工具坚持不臆造/不逆向，真实展示正在进行的任务标题、步骤、模型及今日累计调用统计。
+- **Antigravity 剩余额度百分比**：通过调用官方 Antigravity CLI（`agy usage --json`）获取真实 5h / 周剩余额度；若本机未安装 `agy` CLI，则自动优雅降级为仅展示实时任务进度与今日调用统计。
 - **隐私与安全**：`pc-bridge/cache/`（包含自动生成的局域网 TLS 证书私钥、歌词缓存及可选登录态）已在 `.gitignore` 中严格排除，所有数据仅保存在运行本工具的个人电脑本地。
 
 ## License

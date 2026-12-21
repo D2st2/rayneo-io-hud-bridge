@@ -1,7 +1,5 @@
 export type PlaybackMode = 'online' | 'pc'
-export type HudViewMode = 'lyrics' | 'monitor'
-export type MonitorPageMode = 'overview' | 'codex' | 'agy'
-export type HudLayoutMode = 'five' | 'triple' | 'dual' | 'bilingual'
+export type HudLayoutMode = 'four' | 'triple' | 'dual' | 'bilingual'
 export type FontScaleMode = 'normal' | 'large'
 export type PlayStatus = 'playing' | 'paused' | 'stopped'
 

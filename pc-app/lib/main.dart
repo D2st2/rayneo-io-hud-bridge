@@ -558,35 +558,36 @@ class _DashboardHomeState extends State<DashboardHome>
   Widget _buildAntigravityCard() {
     final a = _status.antigravity;
     return _panelCard(
-      title: 'Antigravity 实时进度 & 用量',
+      title: 'Antigravity 实时进度 & 额度',
       badge: _pillBadge(
         a.running ? '运行中 (${a.runningCount})' : '全部空闲',
         a.running ? _accentSoft : _purpleSoft,
         a.running ? _accent : const Color(0xFFC8BAFF),
       ),
       children: [
+        _quotaBar(label: 'Gemini 5 小时额度', window: a.primary, fillColor: _accent),
+        const SizedBox(height: 12),
+        _quotaBar(label: 'Gemini 7 天额度', window: a.secondary, fillColor: _purple),
+        const SizedBox(height: 10),
         Row(
           children: [
-            const Text('今日累计调用', style: TextStyle(fontSize: 13, color: _sub)),
-            const Spacer(),
             Text(
-              '${a.todayTurns} 轮 · 输出 ${fmtTok(a.todayOutputTokens)} tokens',
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: _accent,
+              '今日 ${a.todayTurns} 轮 · 输出 ${fmtTok(a.todayOutputTokens)}',
+              style: const TextStyle(fontSize: 12, color: _accent),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                a.quotaNote.isNotEmpty ? a.quotaNote : '安装官方 agy CLI 自动显示额度',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
+                style: const TextStyle(fontSize: 11.5, color: _dim),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 4),
-        Text(
-          a.quotaNote.isNotEmpty
-              ? a.quotaNote
-              : '官方未开放本地剩余百分比接口（显示真实进度与今日用量）',
-          style: const TextStyle(fontSize: 11.5, color: _dim),
-        ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         Container(
           decoration: BoxDecoration(
             color: const Color(0xFF0B1016),

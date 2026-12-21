@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
@@ -440,7 +441,117 @@ function loadAntigravityLocalMeta(agRoot) {
   return map;
 }
 
-async function collectAntigravityStatus(nowMs = Date.now()) {
+function findAgyCliPath() {
+  const candidates = [];
+  const localAppData = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
+  candidates.push(join(localAppData, 'agy', 'bin', 'agy.exe'));
+  candidates.push(join(homedir(), '.local', 'bin', 'agy'));
+  for (const p of candidates) {
+    if (existsSync(p)) return p;
+  }
+  return 'agy';
+}
+
+function parseAgyBucket(bucket) {
+  if (!bucket || typeof bucket !== 'object') return null;
+  const frac = Number(bucket.remaining_fraction);
+  if (!Number.isFinite(frac)) return null;
+  const remainingPercent = Math.max(0, Math.min(100, Math.round(frac * 100)));
+  const usedPercent = Math.max(0, Math.min(100, 100 - remainingPercent));
+  const resetAtMs = bucket.reset_time ? Date.parse(String(bucket.reset_time)) : 0;
+  const resetAtEpoch = Number.isFinite(resetAtMs) && resetAtMs > 0 ? Math.floor(resetAtMs / 1000) : 0;
+  return {
+    id: String(bucket.id || ''),
+    window: String(bucket.window || ''),
+    remainingFraction: frac,
+    remainingPercent,
+    usedPercent,
+    resetAtEpoch,
+    resetTime: bucket.reset_time ? String(bucket.reset_time) : '',
+  };
+}
+
+function hydrateQuotaWindow(raw, nowMs) {
+  if (!raw) return null;
+  return {
+    usedPercent: raw.usedPercent,
+    remainingPercent: raw.remainingPercent,
+    resetAtEpoch: raw.resetAtEpoch,
+    resetInText: raw.resetAtEpoch ? formatResetCountdown(raw.resetAtEpoch, nowMs) : '',
+  };
+}
+
+function fetchAgyQuotaOnce() {
+  return new Promise(resolve => {
+    const bin = findAgyCliPath();
+    execFile(
+      bin,
+      ['usage', '--json'],
+      { timeout: 20000, windowsHide: true, maxBuffer: 512 * 1024 },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve(null);
+          return;
+        }
+        try {
+          const text = String(stdout).trim();
+          const jsonStart = text.indexOf('{');
+          if (jsonStart < 0) {
+            resolve(null);
+            return;
+          }
+          const parsed = JSON.parse(text.slice(jsonStart));
+          const groups = parsed?.command?.data?.groups;
+          if (!Array.isArray(groups) || groups.length === 0) {
+            resolve(null);
+            return;
+          }
+
+          let gemini5h = null;
+          let geminiWeekly = null;
+          let tp5h = null;
+          let tpWeekly = null;
+
+          for (const g of groups) {
+            const gName = String(g?.name || '').toLowerCase();
+            const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
+            for (const b of buckets) {
+              const id = String(b?.id || '').toLowerCase();
+              const win = String(b?.window || '').toLowerCase();
+              const item = parseAgyBucket(b);
+              if (!item) continue;
+
+              if (id.includes('gemini') || gName.includes('gemini')) {
+                if (win === '5h' || id.includes('5h')) gemini5h = item;
+                else if (win === 'weekly' || id.includes('weekly')) geminiWeekly = item;
+              } else if (id.includes('3p') || gName.includes('claude') || gName.includes('gpt')) {
+                if (win === '5h' || id.includes('5h')) tp5h = item;
+                else if (win === 'weekly' || id.includes('weekly')) tpWeekly = item;
+              }
+            }
+          }
+
+          if (!gemini5h && !geminiWeekly && !tp5h && !tpWeekly) {
+            resolve(null);
+            return;
+          }
+
+          resolve({
+            updatedAtMs: Date.now(),
+            primary: gemini5h,
+            secondary: geminiWeekly,
+            thirdParty5h: tp5h,
+            thirdParty7d: tpWeekly,
+          });
+        } catch {
+          resolve(null);
+        }
+      },
+    );
+  });
+}
+
+async function collectAntigravityStatus(nowMs = Date.now(), cachedQuota = null, quotaLoading = false) {
   const agRoot = join(homedir(), '.gemini', 'antigravity');
   const brainDir = join(agRoot, 'brain');
   const localMeta = loadAntigravityLocalMeta(agRoot);
@@ -516,15 +627,35 @@ async function collectAntigravityStatus(nowMs = Date.now()) {
 
   const runningList = conversations.filter(c => c.running);
   const active = runningList[0] || conversations[0] || null;
+  const primary = hydrateQuotaWindow(cachedQuota?.primary, nowMs);
+  const secondary = hydrateQuotaWindow(cachedQuota?.secondary, nowMs);
+  const tp5 = hydrateQuotaWindow(cachedQuota?.thirdParty5h, nowMs);
+  const tp7 = hydrateQuotaWindow(cachedQuota?.thirdParty7d, nowMs);
+  const quotaAvailable = Boolean(primary || secondary);
+  let quotaNote = quotaLoading
+    ? '正在通过官方 agy CLI 读取实时额度...'
+    : '安装官方 agy CLI 并登录后可显示真实 5h / 周剩余额度';
+  if (quotaAvailable) {
+    const tpPart =
+      tp5 && tp7
+        ? ` · Claude/GPT 5h剩${tp5.remainingPercent}% 周剩${tp7.remainingPercent}%`
+        : '';
+    quotaNote = `官方 agy usage 实时同步${tpPart}`;
+  }
 
   return {
-    available: conversations.length > 0 || Boolean(apiList),
+    available: conversations.length > 0 || Boolean(apiList) || quotaAvailable,
     apiConnected: Boolean(apiList),
+    quotaAvailable,
+    quotaUpdatedAtMs: cachedQuota?.updatedAtMs || 0,
+    primary,
+    secondary,
+    thirdParty: tp5 || tp7 ? { primary: tp5, secondary: tp7 } : null,
     running: runningList.length > 0,
     runningCount: runningList.length,
     todayTurns: totalTodayTurns,
     todayOutputTokens: totalTodayOutputTokens,
-    quotaNote: '官方未开放本地剩余百分比接口（显示真实进度与今日用量）',
+    quotaNote,
     activeConversation: active,
     conversations: conversations.slice(0, 4),
   };
@@ -533,13 +664,44 @@ async function collectAntigravityStatus(nowMs = Date.now()) {
 export class UsageMonitor {
   constructor() {
     this.latest = null;
+    this._agyQuotaCache = null;
+    this._agyQuotaLastAttemptMs = 0;
+    this._agyQuotaInflight = null;
   }
 
-  async collect() {
+  _triggerAgyQuotaRefresh(force = false) {
+    const now = Date.now();
+    const minInterval = force ? 12_000 : 60_000;
+    if (this._agyQuotaInflight) return this._agyQuotaInflight;
+    if (this._agyQuotaLastAttemptMs > 0 && now - this._agyQuotaLastAttemptMs < minInterval) {
+      return null;
+    }
+    this._agyQuotaLastAttemptMs = now;
+    const p = fetchAgyQuotaOnce()
+      .then(res => {
+        if (res) this._agyQuotaCache = res;
+        return this._agyQuotaCache;
+      })
+      .finally(() => {
+        this._agyQuotaInflight = null;
+      });
+    this._agyQuotaInflight = p;
+    return p;
+  }
+
+  async collect(forceQuota = false, waitQuotaMs = 0) {
     const nowMs = Date.now();
+    const inflight = this._triggerAgyQuotaRefresh(forceQuota);
+    if (waitQuotaMs > 0 && !this._agyQuotaCache && inflight) {
+      await Promise.race([
+        inflight,
+        new Promise(r => setTimeout(r, waitQuotaMs)),
+      ]);
+    }
+
     const [codex, antigravity] = await Promise.all([
       Promise.resolve(collectCodexStatus(nowMs)),
-      collectAntigravityStatus(nowMs),
+      collectAntigravityStatus(nowMs, this._agyQuotaCache, Boolean(this._agyQuotaInflight)),
     ]);
 
     // Pre-format concise HUD strings so glasses rendering stays ultra-fast & zero-flicker
@@ -553,11 +715,15 @@ export class UsageMonitor {
           ? `Codex${codex.running ? '▶' : ''} 5h剩${p5.remainingPercent}%`
           : `Codex ${codex.running ? '运行中' : '空闲'}`;
 
+    const ag5 = antigravity.primary;
+    const ag7 = antigravity.secondary;
     const agStatusShort = !antigravity.available
       ? 'AGY 离线'
-      : antigravity.running
-        ? `AGY▶${antigravity.activeConversation?.lastTool || '运行中'}`
-        : `AGY 空闲 · ${antigravity.todayTurns}轮`;
+      : ag5 && ag7
+        ? `AGY${antigravity.running ? '▶' : ''} 5h剩${ag5.remainingPercent}% 周剩${ag7.remainingPercent}%`
+        : antigravity.running
+          ? `AGY▶${antigravity.activeConversation?.lastTool || '运行中'}`
+          : `AGY 空闲 · ${antigravity.todayTurns}轮`;
 
     const snapshot = {
       updatedAtMs: nowMs,

@@ -6,12 +6,10 @@ import {
   Progress,
   Row,
   Space,
-  Tab,
   Text,
   TouchEvent,
   UIScene,
   logger,
-  tabController,
   type Size,
   type UI,
 } from 'rapp'
@@ -24,20 +22,22 @@ const HUD_COLORS = {
   badgeText: 0x02e5a0,
   trackBg: 0x1a2622,
   trackFill: 0x02e5a0,
+  weekTrackFill: 0x52d6b8,
+  ag5hFill: 0x8f7cff,
+  ag7dFill: 0xc292ff,
   prevText: 0x5c736b,
   mainText: 0xffffff,
-  subText: 0xa8c9be,
-  hintText: 0x678279,
-  divider: 0x182621,
+  next2Text: 0x76948a,
+  divider: 0x182b24,
 }
 
-function LyricsHudView(): UI {
+function UnifiedHudView(): UI {
   return Column({ justify: 'between' }, [
-    // === Compact Top Bar: Song Title + Mode Badge + Time + Ultra-thin Progress ===
+    // === Top Bar: Song Title + Mode/Action Badge + Time + Song Progress ===
     Column({}, [
       Row({ align: 'center', justify: 'between' }, [
         Text({ str: hudStore.trackHeader, maxLines: 1 }).style({
-          width: 345,
+          width: 318,
           fontSize: 13,
           textColor: HUD_COLORS.title,
         }),
@@ -65,7 +65,7 @@ function LyricsHudView(): UI {
       }),
     ]).style({ width: Dimension.percent(1.0) }),
 
-    // === Center Multi-Line Lyrics Area (supports 2 / 3 / 5 lines cleanly!) ===
+    // === Center 4-Line Lyrics Area (prev + current + next1/trans + next2) ===
     Column({ align: 'center', justify: 'center' }, [
       Text({ str: hudStore.prevLyric, maxLines: 1, align: 'center' }).style({
         width: Dimension.percent(1.0),
@@ -90,162 +90,97 @@ function LyricsHudView(): UI {
         width: Dimension.percent(1.0),
         height: hudStore.extraRowHeight,
         fontSize: hudStore.extraFontSize,
-        textColor: 0x7c9c90,
+        textColor: HUD_COLORS.next2Text,
       }),
-      Space(2),
-      Text({ str: hudStore.next3Lyric, maxLines: 1, align: 'center' }).style({
+    ]).style({ width: Dimension.percent(1.0) }),
+
+    // === Bottom Detailed Codex (5h + 7d + bars + CTX) & Antigravity + Clock Dock ===
+    Column({}, [
+      Column({}, []).style({
         width: Dimension.percent(1.0),
-        height: hudStore.extraRowHeight,
-        fontSize: hudStore.extraFontSize,
-        textColor: HUD_COLORS.prevText,
+        height: 1,
+        backgroundColor: HUD_COLORS.divider,
       }),
-    ]).style({ width: Dimension.percent(1.0) }),
+      Space(4),
 
-    // === Bottom Live Codex (5h + 7d) & AGY Ticker + Right Corner Clock ===
-    Row({ align: 'center', justify: 'between' }, [
-      Text({ str: hudStore.hudHint, maxLines: 1 }).style({
-        width: 446,
-        fontSize: 12,
-        textColor: HUD_COLORS.hintText,
-      }),
-      Text({ str: hudStore.monClock, maxLines: 1, align: 'end' }).style({
-        width: 56,
-        fontSize: 12,
-        textColor: HUD_COLORS.title,
-      }),
-    ]).style({ width: Dimension.percent(1.0) }),
-  ]).style({
-    width: Dimension.percent(1.0),
-    height: Dimension.percent(1.0),
-    padding: { left: 16, right: 16, top: 8, bottom: 6 },
-    backgroundColor: HUD_COLORS.bg,
-  })
-}
-
-function MonitorHudView(): UI {
-  return Column({ justify: 'between' }, [
-    // === Top Header: Page Title + View Badge + Clock ===
-    Row({ align: 'center', justify: 'between' }, [
-      Text({ str: hudStore.monHeader, maxLines: 1 }).style({
-        width: 345,
-        fontSize: 14,
-        textColor: HUD_COLORS.badgeText,
-      }),
-      Row({ align: 'center' }, [
-        Text({ str: hudStore.monBadge, maxLines: 1, align: 'center' }).style({
-          padding: { left: 6, right: 6, top: 1, bottom: 1 },
-          fontSize: 11,
-          textColor: HUD_COLORS.badgeText,
-          backgroundColor: HUD_COLORS.badgeBg,
-          borderRadius: 6,
-        }),
-        Space(8),
-        Text({ str: hudStore.monClock, maxLines: 1, align: 'end' }).style({
+      // Row 1: Codex Detailed Status + 5h/7d Remaining + Reset + CTX
+      Row({ align: 'center', justify: 'between' }, [
+        Text({ str: hudStore.hudCodexLine, maxLines: 1 }).style({
+          width: 422,
           fontSize: 12,
-          textColor: HUD_COLORS.title,
+          textColor: hudStore.hudCodexColor,
         }),
-      ]),
-    ]).style({ width: Dimension.percent(1.0) }),
-
-    // === Upper Metric Block: Codex Title + Side-by-Side 5h & Weekly Quota Bars ===
-    Column({}, [
-      Row({ align: 'center', justify: 'between' }, [
-        Text({ str: hudStore.monBlock1Title, maxLines: 1 }).style({
-          width: 400,
-          fontSize: 15,
-          textColor: HUD_COLORS.mainText,
-        }),
-        Text({ str: hudStore.monBlock1Right, maxLines: 1, align: 'end' }).style({
-          width: 96,
-          fontSize: 13,
+        Text({ str: hudStore.hudCodexRight, maxLines: 1, align: 'end' }).style({
+          width: 82,
+          fontSize: 12,
           textColor: HUD_COLORS.badgeText,
         }),
       ]).style({ width: Dimension.percent(1.0) }),
-      Space(6),
-      Row({ align: 'center', justify: 'between' }, [
-        Column({}, [
-          Text({ str: hudStore.monBarLeftLabel, maxLines: 1 }).style({
-            width: 240,
-            fontSize: 13,
-            textColor: HUD_COLORS.subText,
-          }),
-          Space(4),
-          Progress({ value: hudStore.monBarLeftPct, min: 0, max: 100 }).style({
-            width: 240,
-            height: 5,
-            trackColor: HUD_COLORS.trackBg,
-            fillColor: HUD_COLORS.trackFill,
-          }),
-        ]).style({ width: 240 }),
-        Column({}, [
-          Text({ str: hudStore.monBarRightLabel, maxLines: 1 }).style({
-            width: 240,
-            fontSize: 13,
-            textColor: HUD_COLORS.subText,
-          }),
-          Space(4),
-          Progress({ value: hudStore.monBarRightPct, min: 0, max: 100 }).style({
-            width: 240,
-            height: 5,
-            trackColor: HUD_COLORS.trackBg,
-            fillColor: 0x6ef5c8,
-          }),
-        ]).style({ width: 240 }),
-      ]).style({ width: Dimension.percent(1.0) }),
-    ]).style({ width: Dimension.percent(1.0) }),
+      Space(3),
 
-    // === Lower Metric Block: Antigravity Live Progress ===
-    Column({}, [
+      // Row 1b: Side-by-Side Slim Quota Bars (Left = 5h, Right = 7d Weekly)
       Row({ align: 'center', justify: 'between' }, [
-        Text({ str: hudStore.monBlock2Title, maxLines: 1 }).style({
-          width: 400,
-          fontSize: 15,
-          textColor: HUD_COLORS.mainText,
+        Progress({ value: hudStore.codex5hPct, min: 0, max: 100 }).style({
+          width: 248,
+          height: 3,
+          trackColor: HUD_COLORS.trackBg,
+          fillColor: HUD_COLORS.trackFill,
         }),
-        Text({ str: hudStore.monBlock2Right, maxLines: 1, align: 'end' }).style({
-          width: 96,
-          fontSize: 13,
-          textColor: HUD_COLORS.badgeText,
+        Progress({ value: hudStore.codex7dPct, min: 0, max: 100 }).style({
+          width: 248,
+          height: 3,
+          trackColor: HUD_COLORS.trackBg,
+          fillColor: HUD_COLORS.weekTrackFill,
         }),
       ]).style({ width: Dimension.percent(1.0) }),
       Space(4),
-      Text({ str: hudStore.monBlock2Detail, maxLines: 2 }).style({
-        width: Dimension.percent(1.0),
-        fontSize: 13,
-        textColor: HUD_COLORS.subText,
-      }),
-    ]).style({ width: Dimension.percent(1.0) }),
 
-    // === Bottom Hint + Right Corner Clock ===
-    Row({ align: 'center', justify: 'between' }, [
-      Text({ str: hudStore.monHint, maxLines: 1 }).style({
-        width: 442,
-        fontSize: 12,
-        textColor: HUD_COLORS.hintText,
-      }),
-      Text({ str: hudStore.monClock, maxLines: 1, align: 'end' }).style({
-        width: 56,
-        fontSize: 12,
-        textColor: HUD_COLORS.title,
-      }),
+      // Row 2: Antigravity Live Task + 5h/7d Remaining + Clock
+      Row({ align: 'center', justify: 'between' }, [
+        Text({ str: hudStore.hudAgyLine, maxLines: 1 }).style({
+          width: 446,
+          fontSize: 12,
+          textColor: hudStore.hudAgyColor,
+        }),
+        Text({ str: hudStore.monClock, maxLines: 1, align: 'end' }).style({
+          width: 56,
+          fontSize: 12,
+          textColor: HUD_COLORS.title,
+        }),
+      ]).style({ width: Dimension.percent(1.0) }),
+      Space(3),
+
+      // Row 2b: Side-by-Side Slim AGY Quota Bars (Left = Gemini 5h, Right = Gemini Weekly)
+      Row({ align: 'center', justify: 'between' }, [
+        Progress({ value: hudStore.ag5hPct, min: 0, max: 100 }).style({
+          width: 248,
+          height: 3,
+          trackColor: HUD_COLORS.trackBg,
+          fillColor: HUD_COLORS.ag5hFill,
+        }),
+        Progress({ value: hudStore.ag7dPct, min: 0, max: 100 }).style({
+          width: 248,
+          height: 3,
+          trackColor: HUD_COLORS.trackBg,
+          fillColor: HUD_COLORS.ag7dFill,
+        }),
+      ]).style({ width: Dimension.percent(1.0) }),
     ]).style({ width: Dimension.percent(1.0) }),
   ]).style({
     width: Dimension.percent(1.0),
     height: Dimension.percent(1.0),
-    padding: { left: 18, right: 18, top: 8, bottom: 8 },
+    padding: { left: 16, right: 16, top: 6, bottom: 6 },
     backgroundColor: HUD_COLORS.bg,
   })
 }
 
 export class GlassesScene extends UIScene {
-  private readonly hudTabs = tabController({ initialIndex: 0 })
   private touchStartX = 0
   private touchStartY = 0
   private touchTracking = false
 
   protected override onCreate(): void {
     super.onCreate()
-    hudStore.attachGlassesHudTabs(this.hudTabs)
   }
 
   protected override onResize(size: Size): void {
@@ -351,19 +286,8 @@ export class GlassesScene extends UIScene {
 
   protected override buildContent(): UI {
     this.setFocusWrapEnabled(true)
-    return Column({}, [
-      Tab({ controller: this.hudTabs }, [
-        LyricsHudView(),
-        MonitorHudView(),
-      ]).style({
-        width: Dimension.percent(1.0),
-        height: Dimension.percent(1.0),
-      }),
-    ])
+    return UnifiedHudView()
       .style({
-        width: Dimension.percent(1.0),
-        height: Dimension.percent(1.0),
-        backgroundColor: HUD_COLORS.bg,
         opacity: hudStore.hudOpacity,
       })
       .onClick(() => {

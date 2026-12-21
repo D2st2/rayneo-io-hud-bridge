@@ -197,6 +197,9 @@ class AgConversationItem {
 
 class AntigravityMonitor {
   final bool available;
+  final bool quotaAvailable;
+  final QuotaWindow? primary;
+  final QuotaWindow? secondary;
   final bool running;
   final int runningCount;
   final int todayTurns;
@@ -206,6 +209,9 @@ class AntigravityMonitor {
 
   const AntigravityMonitor({
     this.available = false,
+    this.quotaAvailable = false,
+    this.primary,
+    this.secondary,
     this.running = false,
     this.runningCount = 0,
     this.todayTurns = 0,
@@ -219,6 +225,13 @@ class AntigravityMonitor {
     final raw = (j['conversations'] as List?) ?? const [];
     return AntigravityMonitor(
       available: j['available'] == true,
+      quotaAvailable: j['quotaAvailable'] == true,
+      primary: j['primary'] is Map<String, dynamic>
+          ? QuotaWindow.fromJson(j['primary'] as Map<String, dynamic>)
+          : null,
+      secondary: j['secondary'] is Map<String, dynamic>
+          ? QuotaWindow.fromJson(j['secondary'] as Map<String, dynamic>)
+          : null,
       running: j['running'] == true,
       runningCount: (j['runningCount'] as num?)?.toInt() ?? 0,
       todayTurns: (j['todayTurns'] as num?)?.toInt() ?? 0,

@@ -99,21 +99,6 @@ function formatPlaylistMeta(count: number): string {
 function MonitorPage(scrollHeight: State<number>): UI {
   return Scroll({ axis: 'vertical' }, [
     Column({}, [
-      // === Clean 1-Row Glasses View Switcher (Zero wrapping, zero extra card bloat!) ===
-      Row({ align: 'center', justify: 'between' }, [
-        RectAction('总览', 78, 34, hudStore.monView0Bg, hudStore.monView0Fg, () => hudStore.setMonitorPage('overview', true), 13),
-        RectAction('Codex', 78, 34, hudStore.monView1Bg, hudStore.monView1Fg, () => hudStore.setMonitorPage('codex', true), 13),
-        RectAction('AGY', 78, 34, hudStore.monView2Bg, hudStore.monView2Fg, () => hudStore.setMonitorPage('agy', true), 13),
-        RectAction('歌词', 78, 34, hudStore.monView3Bg, hudStore.monView3Fg, () => hudStore.setHudViewMode('lyrics'), 13),
-      ]).style({
-        width: Dimension.percent(1.0),
-        padding: 4,
-        backgroundColor: C.segBg,
-        borderRadius: 14,
-      }),
-
-      Space(12),
-
       // === Codex Progress & Quota Card ===
       Card({ padding: 16, backgroundColor: C.surface }, [
         Row({ align: 'center', justify: 'between' }, [
@@ -215,10 +200,10 @@ function MonitorPage(scrollHeight: State<number>): UI {
 
       Space(12),
 
-      // === Antigravity Progress & Usage Card ===
+      // === Antigravity Progress & Quota Card ===
       Card({ padding: 16, backgroundColor: C.surface }, [
         Row({ align: 'center', justify: 'between' }, [
-          Text({ str: 'Antigravity 进度', maxLines: 1 }).style({
+          Text({ str: 'Antigravity 额度', maxLines: 1 }).style({
             width: 170,
             fontSize: 16,
             textColor: C.text,
@@ -230,10 +215,52 @@ function MonitorPage(scrollHeight: State<number>): UI {
           }),
         ]).style({ width: Dimension.percent(1.0) }),
 
-        Space(8),
+        Space(12),
+        Row({ align: 'center', justify: 'between' }, [
+          Text({ str: hudStore.ag5hLabel, maxLines: 1 }).style({
+            width: 190,
+            fontSize: 12,
+            textColor: C.sub,
+          }),
+          Text({ str: hudStore.ag5hVal, maxLines: 1, align: 'end' }).style({
+            width: 122,
+            fontSize: 12,
+            textColor: C.text,
+          }),
+        ]).style({ width: Dimension.percent(1.0) }),
+        Space(6),
+        Progress({ value: hudStore.ag5hPct, min: 0, max: 100 }).style({
+          width: Dimension.percent(1.0),
+          height: 6,
+          trackColor: C.trackBg,
+          fillColor: C.purple,
+        }),
+
+        Space(12),
+        Row({ align: 'center', justify: 'between' }, [
+          Text({ str: hudStore.ag7dLabel, maxLines: 1 }).style({
+            width: 190,
+            fontSize: 12,
+            textColor: C.sub,
+          }),
+          Text({ str: hudStore.ag7dVal, maxLines: 1, align: 'end' }).style({
+            width: 122,
+            fontSize: 12,
+            textColor: C.text,
+          }),
+        ]).style({ width: Dimension.percent(1.0) }),
+        Space(6),
+        Progress({ value: hudStore.ag7dPct, min: 0, max: 100 }).style({
+          width: Dimension.percent(1.0),
+          height: 6,
+          trackColor: C.trackBg,
+          fillColor: 0xc292ff,
+        }),
+
+        Space(10),
         Text({ str: hudStore.agTodayLabel, maxLines: 1 }).style({
           width: Dimension.percent(1.0),
-          fontSize: 13,
+          fontSize: 12,
           textColor: C.accent,
         }),
         Space(4),
@@ -340,7 +367,7 @@ function PcBridgePage(scrollHeight: State<number>): UI {
       Space(12),
       Card({ padding: 16, backgroundColor: C.surface }, [
         Text({
-          str: '桌面协同与镜腿手势\n· 歌词页：滚轮切歌 · 单击暂停/播放 · 双击进入进度额度看板\n· 看板页：滚轮切总览 / Codex / AGY · 单击回到歌词页\n· 电脑播放 QQ 音乐（开启 SMTC），耳机连电脑听歌，镜片实时同步五行歌词',
+          str: '桌面协同与镜腿操作\n· 镜片单页合一：4 行同步歌词 + 底部 Codex 5h/周双条 & AGY 详细状态\n· 镜腿操作：滚轮切歌 · 单击暂停/播放（零冲突系统双击 AI）\n· 电脑播放 QQ 音乐（开启 SMTC），耳机连电脑听歌，镜片实时同步',
           maxLines: 6,
         }).style({
           width: Dimension.percent(1.0),
@@ -401,7 +428,6 @@ function MusicHomeView(scrollHeight: State<number>): UI {
             borderRadius: 16,
           })
           .onClick(() => {
-            hudStore.setHudViewMode('lyrics')
             void hudStore.openForYou(true)
           }),
 
@@ -433,7 +459,6 @@ function MusicHomeView(scrollHeight: State<number>): UI {
             borderRadius: 16,
           })
           .onClick(() => {
-            hudStore.setHudViewMode('lyrics')
             void hudStore.openDaily30(false)
           }),
       ]).style({ width: Dimension.percent(1.0) }),
@@ -564,7 +589,6 @@ function MusicTracksView(trackListHeight: State<number>): UI {
             borderRadius: 12,
           })
           .onClick(() => {
-            hudStore.setHudViewMode('lyrics')
             void hudStore.playOnlineTrackAt(track.index)
           })
       },
@@ -644,25 +668,6 @@ function SettingsPage(scrollHeight: State<number>): UI {
     Column({}, [
       Card({ padding: 16, backgroundColor: C.surface }, [
         Row({ align: 'center', justify: 'between' }, [
-          Text({ str: '镜片显示模式', maxLines: 1 }).style({
-            fontSize: 15,
-            textColor: C.text,
-          }),
-          Text({ str: hudStore.hudModePillLabel, maxLines: 1, align: 'end' }).style({
-            fontSize: 12,
-            textColor: C.accent,
-          }),
-        ]).style({ width: Dimension.percent(1.0) }),
-        Space(12),
-        Row({ align: 'center', justify: 'between' }, [
-          RectAction('歌词 + 底部状态', 152, 38, C.pill, C.text, () => hudStore.setHudViewMode('lyrics'), 13),
-          RectAction('全屏进度额度', 152, 38, C.accent, C.accentText, () => hudStore.setHudViewMode('monitor'), 13),
-        ]).style({ width: Dimension.percent(1.0) }),
-      ]).style({ width: Dimension.percent(1.0), borderRadius: 18 }),
-
-      Space(12),
-      Card({ padding: 16, backgroundColor: C.surface }, [
-        Row({ align: 'center', justify: 'between' }, [
           Text({ str: '眼镜歌词行数', maxLines: 1 }).style({
             fontSize: 15,
             textColor: C.text,
@@ -674,7 +679,7 @@ function SettingsPage(scrollHeight: State<number>): UI {
         ]).style({ width: Dimension.percent(1.0) }),
         Space(12),
         Row({ align: 'center', justify: 'between' }, [
-          RectAction('五行', 72, 36, C.accent, C.accentText, () => hudStore.setLayoutMode('five'), 13),
+          RectAction('四行', 72, 36, C.accent, C.accentText, () => hudStore.setLayoutMode('four'), 13),
           RectAction('三行', 72, 36, C.pill, C.text, () => hudStore.setLayoutMode('triple'), 13),
           RectAction('双行', 72, 36, C.pill, C.text, () => hudStore.setLayoutMode('dual'), 13),
           RectAction('双语', 72, 36, C.pill, C.text, () => hudStore.setLayoutMode('bilingual'), 13),
@@ -826,12 +831,12 @@ export class PhoneScene extends UIScene {
               }),
             ]).style({ width: 218 }),
             PillAction(
-              hudStore.hudModePillLabel,
-              96,
+              hudStore.modeBadge,
+              84,
               30,
               C.accentSoft,
               C.accent,
-              () => hudStore.toggleHudViewMode(),
+              () => hudStore.requestMonitorRefresh(),
               12,
             ),
           ]).style({ width: Dimension.percent(1.0) }),

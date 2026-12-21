@@ -299,7 +299,7 @@ async function handleClientMessage(ws, raw) {
       break;
 
     case 'request_monitor':
-      currentMonitor = await monitor.collect();
+      currentMonitor = await monitor.collect(true);
       sendJson(ws, { type: 'monitor', reqId, monitor: currentMonitor });
       break;
 
@@ -461,11 +461,15 @@ function dashboardHtml() {
 
   <div class="card">
     <h2>
-      <span>Antigravity 实时进度 &amp; 用量</span>
+      <span>Antigravity 实时进度 &amp; 额度</span>
       <span class="badge purple" id="agRunBadge">读取中</span>
     </h2>
     <div class="sub" id="agTitle">正在读取 Antigravity 会话...</div>
-    <div class="metric-row"><span>今日累计调用</span><b id="agTodayVal">--</b></div>
+    <div class="metric-row"><span id="ag5hLabel">Gemini 5 小时额度</span><b id="ag5hVal">--%</b></div>
+    <div class="bar-bg"><div class="bar-fill" id="ag5hBar" style="width:0%"></div></div>
+    <div class="metric-row"><span id="ag7dLabel">Gemini 7 天额度</span><b id="ag7dVal">--%</b></div>
+    <div class="bar-bg"><div class="bar-fill purple" id="ag7dBar" style="width:0%"></div></div>
+    <div class="metric-row" style="margin-top:8px;"><span>今日累计调用</span><b id="agTodayVal">--</b></div>
     <div class="sub" style="margin-top:4px;font-size:12px;" id="agQuotaNote"></div>
     <div class="list" id="agList"></div>
   </div>
@@ -581,6 +585,26 @@ async function refreshStatus() {
       ab.textContent = a.running ? ('运行中 (' + a.runningCount + ')') : '全部空闲';
       ab.className = a.running ? 'badge' : 'badge purple';
       document.getElementById('agTitle').textContent = r.monitor.hud.agTitle;
+      if (a.primary) {
+        document.getElementById('ag5hLabel').textContent = 'Gemini 5 小时额度' + (a.primary.resetInText ? '（' + a.primary.resetInText + '后重置）' : '');
+        document.getElementById('ag5hVal').textContent = '剩 ' + a.primary.remainingPercent + '%（已用 ' + a.primary.usedPercent + '%）';
+        const ab5 = document.getElementById('ag5hBar');
+        ab5.style.width = a.primary.remainingPercent + '%';
+        ab5.className = a.primary.remainingPercent <= 20 ? 'bar-fill warn' : 'bar-fill';
+      } else {
+        document.getElementById('ag5hLabel').textContent = 'Gemini 5 小时额度';
+        document.getElementById('ag5hVal').textContent = '未安装 agy CLI';
+        document.getElementById('ag5hBar').style.width = '0%';
+      }
+      if (a.secondary) {
+        document.getElementById('ag7dLabel').textContent = 'Gemini 7 天额度' + (a.secondary.resetInText ? '（' + a.secondary.resetInText + '后重置）' : '');
+        document.getElementById('ag7dVal').textContent = '剩 ' + a.secondary.remainingPercent + '%（已用 ' + a.secondary.usedPercent + '%）';
+        document.getElementById('ag7dBar').style.width = a.secondary.remainingPercent + '%';
+      } else {
+        document.getElementById('ag7dLabel').textContent = 'Gemini 7 天额度';
+        document.getElementById('ag7dVal').textContent = '暂无数据';
+        document.getElementById('ag7dBar').style.width = '0%';
+      }
       document.getElementById('agTodayVal').textContent = a.todayTurns + ' 轮 · 输出 ' + fmtTok(a.todayOutputTokens) + ' tokens';
       document.getElementById('agQuotaNote').textContent = a.quotaNote || '';
       document.getElementById('agList').innerHTML = (a.conversations || []).map(x =>

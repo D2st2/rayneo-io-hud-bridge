@@ -42,9 +42,7 @@ import type {
   CodexSessionRow,
   FontScaleMode,
   HudLayoutMode,
-  HudViewMode,
   LyricLine,
-  MonitorPageMode,
   PairingConfig,
   PlayStatus,
   PlaybackMode,
@@ -58,12 +56,26 @@ const STORAGE_PAIRING_KEY = 'pc_pairing_v1'
 const STORAGE_SETTINGS_KEY = 'hud_settings_v2'
 
 const DEFAULT_SETTINGS: AppSettings = {
-  layoutMode: 'five',
+  layoutMode: 'four',
   fontScale: 'normal',
   headUpOnly: false,
   invertWheel: false,
   offsetMs: 0,
   headBaselinePitchRad: 0,
+}
+
+function truncateVisual(input: string, maxUnits: number): string {
+  const s = String(input || '').trim()
+  if (!s) return ''
+  let units = 0
+  let out = ''
+  for (const ch of s) {
+    const w = ch.charCodeAt(0) > 127 ? 2 : 1
+    if (units + w > maxUnits) return out + '…'
+    units += w
+    out += ch
+  }
+  return out
 }
 
 interface PrefetchedSlot {
@@ -87,24 +99,22 @@ export class LyricsHudStore {
 
   readonly prevLyric = state('')
   readonly currentLyric = state('打开手机「连电脑」或「歌单」即可显示歌词')
-  readonly nextLyric = state('滚轮切歌 · 单击暂停 · 双击进看板')
+  readonly nextLyric = state('滚轮切歌 · 单击暂停/播放')
   readonly next2Lyric = state('')
-  readonly next3Lyric = state('')
-  readonly hudSubLine = state('滚轮切歌 · 单击暂停 · 双击进看板')
-  readonly hudHint = state('滚轮 切歌 · 单击 暂停 · 双击 看板')
+  readonly hudSubLine = state('滚轮切歌 · 单击暂停/播放')
   readonly hudOpacity = state(1.0)
 
   // Layout & typography reactive states (no conditional UI branches needed!)
-  readonly layoutMode = state<HudLayoutMode>('five')
-  readonly layoutLabel = state('当前：五行沉浸')
+  readonly layoutMode = state<HudLayoutMode>('four')
+  readonly layoutLabel = state('当前：四行沉浸')
   readonly fontScale = state<FontScaleMode>('normal')
   readonly fontLabel = state('字号：标准')
   readonly mainFontSize = state(20)
   readonly subFontSize = state(15)
   readonly prevFontSize = state(13)
   readonly extraFontSize = state(13)
-  readonly prevRowHeight = state(19)
-  readonly extraRowHeight = state(18)
+  readonly prevRowHeight = state(18)
+  readonly extraRowHeight = state(17)
   readonly subColor = state(0xb8e6d5)
 
   readonly headUpOnly = state(false)
@@ -131,33 +141,13 @@ export class LyricsHudStore {
   readonly pcConnected = state(false)
   readonly pcStatusText = state('未连接电脑 · 电脑运行 pc-bridge/start.bat 后扫码配对')
 
-  // Glasses Dual-Mode & Codex / Antigravity Monitor States
-  readonly hudViewMode = state<HudViewMode>('lyrics')
-  readonly hudModePillLabel = state('镜片: 歌词')
-  readonly monitorPage = state<MonitorPageMode>('overview')
-
-  // Glasses Monitor HUD fields (side-by-side 5h & weekly bars!)
-  readonly monHeader = state('Codex & Antigravity 看板')
-  readonly monBadge = state('总览')
+  // Single-Page Glasses Bottom Detailed Codex & Antigravity Dock States
+  readonly hudCodexLine = state('Codex · 等待连接电脑（5h / 周额度）')
+  readonly hudCodexRight = state('—')
+  readonly hudCodexColor = state(0x9dc2b6)
+  readonly hudAgyLine = state('AGY · 等待连接电脑（实时进度 & 今日用量）')
+  readonly hudAgyColor = state(0x9aaec2)
   readonly monClock = state('--:--')
-  readonly monView0Bg = state(0x00d68f)
-  readonly monView0Fg = state(0x041a12)
-  readonly monView1Bg = state(0x161d26)
-  readonly monView1Fg = state(0x8b99a8)
-  readonly monView2Bg = state(0x161d26)
-  readonly monView2Fg = state(0x8b99a8)
-  readonly monView3Bg = state(0x161d26)
-  readonly monView3Fg = state(0x8b99a8)
-  readonly monBlock1Title = state('Codex · 等待连接电脑')
-  readonly monBlock1Right = state('—')
-  readonly monBarLeftLabel = state('5h 额度 --')
-  readonly monBarLeftPct = state(0)
-  readonly monBarRightLabel = state('周 额度 --')
-  readonly monBarRightPct = state(0)
-  readonly monBlock2Title = state('Antigravity · 等待连接电脑')
-  readonly monBlock2Right = state('AGY')
-  readonly monBlock2Detail = state('连接后自动每 2 秒推送实时进度与额度')
-  readonly monHint = state('滚轮 切总览/Codex/AGY · 单击 回歌词')
 
   // Phone Monitor Page detailed states
   readonly codexRunLabel = state('等待连接电脑...')
@@ -171,8 +161,14 @@ export class LyricsHudStore {
   readonly codexSessions = state<CodexSessionRow>([])
 
   readonly agRunLabel = state('等待连接电脑...')
+  readonly ag5hLabel = state('Gemini 5 小时额度')
+  readonly ag5hVal = state('--%')
+  readonly ag5hPct = state(0)
+  readonly ag7dLabel = state('Gemini 7 天额度')
+  readonly ag7dVal = state('--%')
+  readonly ag7dPct = state(0)
   readonly agTodayLabel = state('今日累计：--')
-  readonly agQuotaNote = state('说明：Antigravity 仅显示实时进度与今日用量')
+  readonly agQuotaNote = state('安装官方 agy CLI 并登录后自动同步 5h / 周剩余额度')
   readonly agConversations = state<AgConversationRow>([])
 
   // === Internal Runtime State ===
@@ -208,15 +204,9 @@ export class LyricsHudStore {
   private prefetched: PrefetchedSlot | null = null
   private prefetchingMid = ''
   private musicViewTabs: TabController | null = null
-  private glassesHudTabs: TabController | null = null
   private activePhonePage = 0
   private forYouPage = 1
   private activeSpecialMode: 'none' | 'foryou' | 'daily30' = 'none'
-
-  // Live Monitor snapshot cache
-  private latestMonitor: Record<string, unknown> | null = null
-  private latestMonitorTicker = ''
-  private hintFlashing = false
 
   // IMU Head-Up state
   private sensorSub: SensorSubscription | null = null
@@ -228,8 +218,6 @@ export class LyricsHudStore {
   private lastWheelActionMs = 0
   private lastDirectPressMs = 0
   private lastAcceptedPressMs = 0
-  private lastModeSwitchMs = 0
-  private pendingSinglePressTimer: Timeout | null = null
   private initialized = false
 
   async init(): Promise<void> {
@@ -259,8 +247,11 @@ export class LyricsHudStore {
     try {
       const savedSettings = await storage.get<Record<string, StorageValue>>(STORAGE_SETTINGS_KEY)
       if (savedSettings) {
+        const rawLayout = String(savedSettings.layoutMode || 'four')
+        const normalizedLayout: HudLayoutMode =
+          rawLayout === 'triple' || rawLayout === 'dual' || rawLayout === 'bilingual' ? rawLayout : 'four'
         this.settings = {
-          layoutMode: (savedSettings.layoutMode as HudLayoutMode) || 'five',
+          layoutMode: normalizedLayout,
           fontScale: (savedSettings.fontScale as FontScaleMode) || 'normal',
           headUpOnly: Boolean(savedSettings.headUpOnly),
           invertWheel: Boolean(savedSettings.invertWheel),
@@ -270,7 +261,6 @@ export class LyricsHudStore {
       }
     } catch {}
     this.applySettingsToStates()
-    this.syncMonitorPillColors()
     this.updateLocalClock()
 
     try {
@@ -329,11 +319,6 @@ export class LyricsHudStore {
     this.musicViewTabs = controller
   }
 
-  attachGlassesHudTabs(controller: TabController): void {
-    this.glassesHudTabs = controller
-    controller.select(this.hudViewMode.get() === 'monitor' ? 1 : 0)
-  }
-
   setActivePhonePage(page: number): void {
     this.activePhonePage = page
   }
@@ -379,9 +364,9 @@ export class LyricsHudStore {
     const isLarge = this.settings.fontScale === 'large'
     this.fontLabel.set(isLarge ? '字号：大号' : '字号：标准')
 
-    if (this.settings.layoutMode === 'five') {
-      this.layoutLabel.set('当前：五行沉浸')
-      this.mainFontSize.set(isLarge ? 21 : 19)
+    if (this.settings.layoutMode === 'four') {
+      this.layoutLabel.set('当前：四行沉浸')
+      this.mainFontSize.set(isLarge ? 22 : 20)
       this.subFontSize.set(isLarge ? 16 : 14)
       this.prevFontSize.set(isLarge ? 14 : 13)
       this.extraFontSize.set(isLarge ? 14 : 13)
@@ -443,16 +428,14 @@ export class LyricsHudStore {
   setLayoutMode(next: HudLayoutMode): void {
     this.settings.layoutMode = next
     this.applySettingsToStates()
-    this.syncMonitorPillColors()
     this.updateLocalClock()
     void this.persistSettings()
-    this.flashHint(this.layoutLabel.get())
+    this.flashHint(this.layoutLabel.get().replace('当前：', ''))
   }
 
   setFontScale(next: FontScaleMode): void {
     this.settings.fontScale = next
     this.applySettingsToStates()
-    this.syncMonitorPillColors()
     this.updateLocalClock()
     void this.persistSettings()
     this.flashHint(this.fontLabel.get())
@@ -461,16 +444,14 @@ export class LyricsHudStore {
   toggleInvertWheel(): void {
     this.settings.invertWheel = !this.settings.invertWheel
     this.applySettingsToStates()
-    this.syncMonitorPillColors()
     this.updateLocalClock()
     void this.persistSettings()
-    this.flashHint(this.wheelDirLabel.get())
+    this.flashHint(this.settings.invertWheel ? '滚轮反转' : '滚轮正向')
   }
 
   adjustOffset(deltaMs: number): void {
     this.settings.offsetMs = Math.max(-15000, Math.min(15000, this.settings.offsetMs + deltaMs))
     this.applySettingsToStates()
-    this.syncMonitorPillColors()
     this.updateLocalClock()
     void this.persistSettings()
     this.flashHint(this.offsetLabel.get())
@@ -479,10 +460,9 @@ export class LyricsHudStore {
   resetOffset(): void {
     this.settings.offsetMs = 0
     this.applySettingsToStates()
-    this.syncMonitorPillColors()
     this.updateLocalClock()
     void this.persistSettings()
-    this.flashHint('歌词偏移已归零')
+    this.flashHint('偏移归零')
   }
 
   async setHeadUpOnly(enabled: boolean): Promise<void> {
@@ -1005,18 +985,10 @@ export class LyricsHudStore {
     this.lastKeyDebug.set(`按键调试：${desc}`)
   }
 
-  private clearPendingSinglePress(): void {
-    if (this.pendingSinglePressTimer) {
-      timers.clearTimeout(this.pendingSinglePressTimer)
-      this.pendingSinglePressTimer = null
-    }
-  }
-
   handleDialStep(direction: 'next' | 'prev'): void {
     const now = performance.now()
     if (now - this.lastWheelActionMs < 320) return
     this.lastWheelActionMs = now
-    this.clearPendingSinglePress()
 
     const effective = this.settings.invertWheel
       ? (direction === 'next' ? 'prev' : 'next')
@@ -1027,11 +999,6 @@ export class LyricsHudStore {
     this.headUpVisible = true
     this.headDownSinceMs = 0
 
-    if (this.hudViewMode.get() === 'monitor') {
-      this.cycleMonitorPage(effective === 'next' ? 1 : -1)
-      return
-    }
-
     if (effective === 'next') void this.nextTrack()
     else void this.prevTrack()
   }
@@ -1039,42 +1006,19 @@ export class LyricsHudStore {
   handleDialPress(source: 'key' | 'touch' | 'click' = 'key'): void {
     const now = performance.now()
 
-    // Deduplicate click fallback fired by framework alongside KeyEvent/TouchEvent for the same tap
+    // Deduplicate click fallback fired alongside KeyEvent/TouchEvent for the same tap
     if (source === 'click' && now - this.lastDirectPressMs < 150) return
     if (source !== 'click') this.lastDirectPressMs = now
 
-    // Ignore mechanical switch bounce within 95ms
-    if (now - this.lastAcceptedPressMs < 95) return
+    // Debounce mechanical press bounce
+    if (now - this.lastAcceptedPressMs < 220) return
     this.lastAcceptedPressMs = now
 
     this.hudOpacity.set(1.0)
     this.headUpVisible = true
     this.headDownSinceMs = 0
 
-    // In Monitor mode: single click immediately returns to Lyrics (and suppresses trailing 2nd click of a double-tap)
-    if (this.hudViewMode.get() === 'monitor') {
-      this.clearPendingSinglePress()
-      this.lastModeSwitchMs = now
-      this.setHudViewMode('lyrics')
-      return
-    }
-
-    // Ignore trailing second click right after returning from Monitor -> Lyrics
-    if (now - this.lastModeSwitchMs < 450) return
-
-    // In Lyrics mode: double-click (< 380ms) enters Monitor HUD; single-click toggles play/pause
-    if (this.pendingSinglePressTimer) {
-      this.clearPendingSinglePress()
-      this.lastModeSwitchMs = now
-      this.recordKeyDebug('DoublePress -> Monitor')
-      this.setHudViewMode('monitor')
-      return
-    }
-
-    this.pendingSinglePressTimer = timers.setTimeout(() => {
-      this.pendingSinglePressTimer = null
-      void this.togglePlayPause()
-    }, 380)
+    void this.togglePlayPause()
   }
 
   async nextTrack(): Promise<void> {
@@ -1328,54 +1272,7 @@ export class LyricsHudStore {
     }
   }
 
-  // === Glasses Dual-Mode & Codex / Antigravity Progress & Quota Monitor ===
-  setHudViewMode(mode: HudViewMode): void {
-    this.hudViewMode.set(mode)
-    this.hudModePillLabel.set(mode === 'monitor' ? '镜片: 监控' : '镜片: 歌词')
-    this.glassesHudTabs?.select(mode === 'monitor' ? 1 : 0)
-    this.syncMonitorPillColors()
-    if (mode === 'monitor' && this.pcConnected.get()) {
-      this.sendWs({ type: 'request_monitor' })
-    }
-  }
-
-  toggleHudViewMode(): void {
-    this.setHudViewMode(this.hudViewMode.get() === 'monitor' ? 'lyrics' : 'monitor')
-  }
-
-  setMonitorPage(page: MonitorPageMode, switchGlasses = true): void {
-    this.monitorPage.set(page)
-    this.renderMonitorHud()
-    if (switchGlasses) this.setHudViewMode('monitor')
-    else this.syncMonitorPillColors()
-  }
-
-  private syncMonitorPillColors(): void {
-    const isMon = this.hudViewMode.get() === 'monitor'
-    const page = this.monitorPage.get()
-    const onBg = 0x00d68f
-    const onFg = 0x041a12
-    const offBg = 0x161d26
-    const offFg = 0x9aa8b8
-    this.monView0Bg.set(isMon && page === 'overview' ? onBg : offBg)
-    this.monView0Fg.set(isMon && page === 'overview' ? onFg : offFg)
-    this.monView1Bg.set(isMon && page === 'codex' ? onBg : offBg)
-    this.monView1Fg.set(isMon && page === 'codex' ? onFg : offFg)
-    this.monView2Bg.set(isMon && page === 'agy' ? onBg : offBg)
-    this.monView2Fg.set(isMon && page === 'agy' ? onFg : offFg)
-    this.monView3Bg.set(!isMon ? onBg : offBg)
-    this.monView3Fg.set(!isMon ? onFg : offFg)
-  }
-
-  cycleMonitorPage(delta: 1 | -1): void {
-    const order: MonitorPageMode[] = ['overview', 'codex', 'agy']
-    const idx = order.indexOf(this.monitorPage.get() as MonitorPageMode)
-    const next = order[(idx + delta + order.length) % order.length]
-    this.monitorPage.set(next)
-    this.renderMonitorHud()
-    this.syncMonitorPillColors()
-  }
-
+  // === Codex / Antigravity Progress & Quota Monitor (Unified Single-Page Dock + Phone Cards) ===
   requestMonitorRefresh(): void {
     if (!this.pcConnected.get()) {
       this.codexRunLabel.set('未连接电脑 · 请先在「连电脑」页扫码')
@@ -1383,6 +1280,7 @@ export class LyricsHudStore {
       return
     }
     this.sendWs({ type: 'request_monitor' })
+    this.flashHint('已刷新')
   }
 
   private fmtTok(n: number): string {
@@ -1392,17 +1290,9 @@ export class LyricsHudStore {
   }
 
   private applyMonitorSnapshot(snap: Record<string, unknown>): void {
-    this.latestMonitor = snap
     this.monClock.set(String(snap.clock || '--:--'))
 
-    const hud = (snap.hud || {}) as Record<string, unknown>
-    const ticker = String(hud.ticker || '')
-    this.latestMonitorTicker = ticker
-    if (!this.hintFlashing && ticker) {
-      this.hudHint.set(ticker)
-    }
-
-    // Phone Codex states
+    // === Codex Data (Phone Cards + Detailed Single-Line Glasses Dock + Dual Bars) ===
     const codex = (snap.codex || {}) as Record<string, unknown>
     const p5 = codex.primary as Record<string, unknown> | null | undefined
     const p7 = codex.secondary as Record<string, unknown> | null | undefined
@@ -1415,10 +1305,11 @@ export class LyricsHudStore {
         ? (cRunning ? `▶ 运行中 · ${cStage}` : `空闲${cPlan ? ' · ' + cPlan : ''}`)
         : '未检测到本机 Codex',
     )
+    const rem5 = p5 ? Number(p5.remainingPercent || 0) : 0
+    const used5 = p5 ? Number(p5.usedPercent || 0) : 0
+    const reset5 = p5 ? String(p5.resetInText || '') : ''
     if (p5) {
-      const rem5 = Number(p5.remainingPercent || 0)
-      const used5 = Number(p5.usedPercent || 0)
-      this.codex5hLabel.set(`5 小时额度（${String(p5.resetInText || '')}后重置）`)
+      this.codex5hLabel.set(`5 小时额度（${reset5}后重置）`)
       this.codex5hVal.set(`剩 ${rem5}% / 已用 ${used5}%`)
       this.codex5hPct.set(rem5)
     } else {
@@ -1426,10 +1317,12 @@ export class LyricsHudStore {
       this.codex5hVal.set('暂无数据')
       this.codex5hPct.set(0)
     }
+
+    const rem7 = p7 ? Number(p7.remainingPercent || 0) : 0
+    const used7 = p7 ? Number(p7.usedPercent || 0) : 0
+    const reset7 = p7 ? String(p7.resetInText || '') : ''
     if (p7) {
-      const rem7 = Number(p7.remainingPercent || 0)
-      const used7 = Number(p7.usedPercent || 0)
-      this.codex7dLabel.set(`7 天额度（${String(p7.resetInText || '')}后重置）`)
+      this.codex7dLabel.set(`7 天额度（${reset7}后重置）`)
       this.codex7dVal.set(`剩 ${rem7}% / 已用 ${used7}%`)
       this.codex7dPct.set(rem7)
     } else {
@@ -1437,6 +1330,7 @@ export class LyricsHudStore {
       this.codex7dVal.set('暂无数据')
       this.codex7dPct.set(0)
     }
+
     if (active) {
       this.codexCtxText.set(
         `当前会话：${String(active.title || '')} · CTX ${Number(active.ctxPct || 0)}% (${this.fmtTok(Number(active.ctxUsed || 0))}/${this.fmtTok(Number(active.ctxWindow || 0))})`,
@@ -1446,92 +1340,98 @@ export class LyricsHudStore {
     }
     this.codexSessions.set(Array.isArray(codex.sessions) ? (codex.sessions as CodexSessionRow[]) : [])
 
-    // Phone Antigravity states
+    // Format detailed Codex HUD row (status/session + 5h with reset + 7d with reset + CTX %)
+    if (!codex.available) {
+      this.hudCodexLine.set('Codex · 未检测到本机会话')
+      this.hudCodexRight.set('—')
+      this.hudCodexColor.set(0x7c948c)
+    } else {
+      const sessionTag = cRunning
+        ? `▶${truncateVisual(cStage, 8)}`
+        : active
+          ? `·${truncateVisual(String(active.title || active.project || '空闲'), 12)}`
+          : '·空闲'
+      const q5 = p5 ? `5h剩${rem5}%${reset5 ? `(${reset5})` : ''}` : '5h--'
+      const q7 = p7 ? `周剩${rem7}%${reset7 ? `(${reset7})` : ''}` : '周--'
+      this.hudCodexLine.set(`Codex${sessionTag} · ${q5}  ${q7}`)
+      this.hudCodexRight.set(active ? `CTX ${Number(active.ctxPct || 0)}%` : (cPlan || '—'))
+      this.hudCodexColor.set(cRunning ? 0x02e5a0 : 0x9dc2b6)
+    }
+
+    // === Antigravity Data (Phone Cards + Detailed Single-Line Glasses Dock + Dual Bars) ===
     const ag = (snap.antigravity || {}) as Record<string, unknown>
     const agRunning = Boolean(ag.running)
     const agCount = Number(ag.runningCount || 0)
+    const todayTurns = Number(ag.todayTurns || 0)
+    const todayOutTok = Number(ag.todayOutputTokens || 0)
+    const agActive = ag.activeConversation as AgConversationRow | null | undefined
+    const ag5 = ag.primary as Record<string, unknown> | null | undefined
+    const ag7 = ag.secondary as Record<string, unknown> | null | undefined
+    const agRem5 = ag5 ? Number(ag5.remainingPercent || 0) : 0
+    const agUsed5 = ag5 ? Number(ag5.usedPercent || 0) : 0
+    const agReset5 = ag5 ? String(ag5.resetInText || '') : ''
+    const agRem7 = ag7 ? Number(ag7.remainingPercent || 0) : 0
+    const agUsed7 = ag7 ? Number(ag7.usedPercent || 0) : 0
+    const agReset7 = ag7 ? String(ag7.resetInText || '') : ''
+
     this.agRunLabel.set(
       ag.available
         ? (agRunning ? `▶ 运行中 (${agCount})` : '全部空闲')
         : '未检测到活跃对话',
     )
+    if (ag5) {
+      this.ag5hLabel.set(agReset5 ? `Gemini 5 小时额度（${agReset5}后重置）` : 'Gemini 5 小时额度')
+      this.ag5hVal.set(`剩 ${agRem5}% / 已用 ${agUsed5}%`)
+      this.ag5hPct.set(agRem5)
+    } else {
+      this.ag5hLabel.set('Gemini 5 小时额度')
+      this.ag5hVal.set('未安装 agy CLI')
+      this.ag5hPct.set(0)
+    }
+    if (ag7) {
+      this.ag7dLabel.set(agReset7 ? `Gemini 7 天额度（${agReset7}后重置）` : 'Gemini 7 天额度')
+      this.ag7dVal.set(`剩 ${agRem7}% / 已用 ${agUsed7}%`)
+      this.ag7dPct.set(agRem7)
+    } else {
+      this.ag7dLabel.set('Gemini 7 天额度')
+      this.ag7dVal.set('暂无数据')
+      this.ag7dPct.set(0)
+    }
     this.agTodayLabel.set(
-      `今日累计：${Number(ag.todayTurns || 0)} 轮 · 输出 ${this.fmtTok(Number(ag.todayOutputTokens || 0))} tokens`,
+      `今日累计：${todayTurns} 轮 · 输出 ${this.fmtTok(todayOutTok)} tokens`,
     )
-    this.agQuotaNote.set(String(ag.quotaNote || '官方未开放本地剩余百分比接口，显示实时进度与今日用量'))
+    this.agQuotaNote.set(String(ag.quotaNote || '安装官方 agy CLI 并登录后自动显示 5h / 周剩余额度'))
     this.agConversations.set(Array.isArray(ag.conversations) ? (ag.conversations as AgConversationRow[]) : [])
 
-    this.renderMonitorHud()
-  }
-
-  private renderMonitorHud(): void {
-    const snap = this.latestMonitor
-    if (!snap) return
-
-    const page = this.monitorPage.get()
-    const hud = (snap.hud || {}) as Record<string, unknown>
-    const codex = (snap.codex || {}) as Record<string, unknown>
-    const p5 = codex.primary as Record<string, unknown> | null | undefined
-    const p7 = codex.secondary as Record<string, unknown> | null | undefined
-    const cSessions = Array.isArray(codex.sessions) ? (codex.sessions as CodexSessionRow[]) : []
-    const ag = (snap.antigravity || {}) as Record<string, unknown>
-    const agConvs = Array.isArray(ag.conversations) ? (ag.conversations as AgConversationRow[]) : []
-
-    if (page === 'overview') {
-      this.monHeader.set('Codex & Antigravity 实时看板')
-      this.monBadge.set('总览')
-      this.monBlock1Title.set(String(hud.codexTitle || 'Codex · 空闲'))
-      this.monBlock1Right.set(String(hud.codexRightBadge || '—'))
-      this.monBarLeftLabel.set(String(hud.codex5hLabel || '5h 暂无'))
-      this.monBarLeftPct.set(Number(hud.codexRemainPct || 0))
-      this.monBarRightLabel.set(String(hud.codex7dLabel || '周 暂无'))
-      this.monBarRightPct.set(Number(hud.codexWeekRemainPct || 0))
-      this.monBlock2Title.set(String(hud.agTitle || 'Antigravity · 空闲'))
-      this.monBlock2Right.set(String(hud.agRightBadge || 'AGY'))
-      this.monBlock2Detail.set(String(hud.agDetail || ''))
-      this.monHint.set('滚轮 切总览/Codex/AGY · 单击 回歌词')
-      return
+    // Format detailed AGY HUD row (real 5h & 7d quota + live task/status)
+    const hasAgQuota = Boolean(ag5 || ag7)
+    if (hasAgQuota) {
+      const taskTag = agActive
+        ? `${agRunning ? '▶' : '·'}${truncateVisual(String(agActive.title || '对话'), 12)}`
+        : (agRunning ? '▶运行中' : '·空闲')
+      const aq5 = ag5 ? `5h剩${agRem5}%${agReset5 ? `(${agReset5})` : ''}` : '5h--'
+      const aq7 = ag7 ? `周剩${agRem7}%${agReset7 ? `(${agReset7})` : ''}` : '周--'
+      this.hudAgyLine.set(`AGY${taskTag} · ${aq5}  ${aq7}`)
+      this.hudAgyColor.set(agRunning ? 0xc8baff : 0xaabbe0)
+    } else if (!ag.available || !agActive) {
+      this.hudAgyLine.set(`AGY · 暂无活跃对话 · 今日${todayTurns}轮`)
+      this.hudAgyColor.set(0x7c90a4)
+    } else {
+      const shortTitle = truncateVisual(String(agActive.title || '对话'), 14)
+      const stepStr = agActive.stepIndex > 0 ? `第${agActive.stepIndex}步` : ''
+      const tokStr = this.fmtTok(todayOutTok)
+      if (agRunning) {
+        const toolStr = truncateVisual(String(agActive.lastTool || '思考中'), 12)
+        const parts = [`AGY▶${shortTitle}`, toolStr, stepStr, `${todayTurns}轮`].filter(Boolean)
+        this.hudAgyLine.set(parts.join(' · '))
+        this.hudAgyColor.set(0xc8baff)
+      } else {
+        const modelStr = truncateVisual(String(agActive.model || 'AGY'), 10)
+        const parts = [`AGY·${shortTitle}`, modelStr, stepStr, `今日${todayTurns}轮/${tokStr}`].filter(Boolean)
+        this.hudAgyLine.set(parts.join(' · '))
+        this.hudAgyColor.set(0x9aaec2)
+      }
     }
-
-    if (page === 'codex') {
-      this.monHeader.set(`Codex 额度 & 会话 (${String(codex.planType || 'local')})`)
-      this.monBadge.set('Codex')
-      const rem5 = p5 ? Number(p5.remainingPercent || 0) : 0
-      const rem7 = p7 ? Number(p7.remainingPercent || 0) : 0
-      this.monBlock1Title.set(String(hud.codexTitle || 'Codex 额度详情'))
-      this.monBlock1Right.set(String(hud.codexRightBadge || '—'))
-      this.monBarLeftLabel.set(p5 ? `5h 剩${rem5}% (${String(p5.resetInText || '')})` : '5h 暂无')
-      this.monBarLeftPct.set(rem5)
-      this.monBarRightLabel.set(p7 ? `周 剩${rem7}% (${String(p7.resetInText || '')})` : '周 暂无')
-      this.monBarRightPct.set(rem7)
-      const s0 = cSessions[0]
-      const s1 = cSessions[1]
-      this.monBlock2Title.set(s0 ? `${s0.running ? '▶ ' : '· '}${s0.title} (${s0.stage})` : '暂无会话记录')
-      this.monBlock2Right.set(s0 ? `CTX ${s0.ctxPct}%` : '')
-      this.monBlock2Detail.set(
-        s1 ? `上一会话：${s1.title} (${s1.stage} · CTX ${s1.ctxPct}%)` : '在电脑使用 Codex 后自动同步最近会话',
-      )
-      this.monHint.set('滚轮 切 AGY/总览 · 单击 回歌词')
-      return
-    }
-
-    // page === 'agy'
-    this.monHeader.set(`Antigravity 进度 (${Boolean(ag.running) ? '运行中' : '空闲'})`)
-    this.monBadge.set('AGY')
-    const c0 = agConvs[0]
-    const c1 = agConvs[1]
-    const ctxPct = c0 ? Math.min(100, Math.round((c0.contextTokens / 1000000) * 100)) : 0
-    const turns = Number(ag.todayTurns || 0)
-    this.monBlock1Title.set(c0 ? `${c0.running ? '▶ ' : '✓ '}${c0.title}` : '暂无活跃对话')
-    this.monBlock1Right.set(c0 ? c0.model : 'AGY')
-    this.monBarLeftLabel.set(c0 ? `CTX ${this.fmtTok(c0.contextTokens)} (第${c0.stepIndex}步)` : 'CTX --')
-    this.monBarLeftPct.set(ctxPct)
-    this.monBarRightLabel.set(`今日 ${turns} 轮 · 出${this.fmtTok(Number(ag.todayOutputTokens || 0))}`)
-    this.monBarRightPct.set(Math.min(100, turns))
-    this.monBlock2Title.set(c1 ? `最近：${c1.title}` : '无更多对话')
-    this.monBlock2Right.set(c1 ? c1.lastTool : '')
-    this.monBlock2Detail.set('注：Antigravity 官方未开放本地剩余百分比接口，请在客户端查看')
-    this.monHint.set('滚轮 切总览/Codex · 单击 回歌词')
   }
 
   private applyPcPlayback(st: Record<string, unknown>, replaceLines?: LyricLine[]): void {
@@ -1628,16 +1528,14 @@ export class LyricsHudStore {
     const cur = idx >= 0 ? this.activeLines[idx] : null
     const next = idx + 1 < this.activeLines.length ? this.activeLines[idx + 1] : null
     const next2 = idx + 2 < this.activeLines.length ? this.activeLines[idx + 2] : null
-    const next3 = idx + 3 < this.activeLines.length ? this.activeLines[idx + 3] : null
 
-    const showPrev = this.settings.layoutMode === 'triple' || this.settings.layoutMode === 'five'
-    const showExtra = this.settings.layoutMode === 'five'
+    const showPrev = this.settings.layoutMode === 'triple' || this.settings.layoutMode === 'four'
+    const showExtra = this.settings.layoutMode === 'four'
 
     this.prevLyric.set(showPrev && prev ? prev.text : '')
     this.currentLyric.set(cur ? cur.text : `${this.trackTitle.get()} · 准备开唱`)
     this.nextLyric.set(next ? next.text : '')
     this.next2Lyric.set(showExtra && next2 ? next2.text : '')
-    this.next3Lyric.set(showExtra && next3 ? next3.text : '')
 
     if (this.settings.layoutMode === 'bilingual') {
       this.hudSubLine.set(cur?.trans || (next ? next.text : ''))
@@ -1647,17 +1545,15 @@ export class LyricsHudStore {
   }
 
   private resetDefaultHint(): void {
-    this.hintFlashing = false
-    this.hudHint.set(this.latestMonitorTicker || '滚轮 切歌 · 单击 暂停 · 双击 看板')
+    this.modeBadge.set(this.mode.get() === 'online' ? '在线' : 'PC')
   }
 
   private flashHint(text: string): void {
-    this.hintFlashing = true
-    this.hudHint.set(text)
+    this.modeBadge.set(truncateVisual(text, 12))
     if (this.hintResetTimer) timers.clearTimeout(this.hintResetTimer)
     this.hintResetTimer = timers.setTimeout(() => {
       this.resetDefaultHint()
-    }, 1800)
+    }, 1400)
   }
 }
 
