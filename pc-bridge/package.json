@@ -1,0 +1,16 @@
+{
+  "name": "rayneo-lyrics-pc-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test:lyrics": "node test-bridge.mjs"
+  },
+  "dependencies": {
+    "@sansenjian/qq-music-api": "^2.6.0",
+    "qrcode": "^1.5.4",
+    "selfsigned": "^5.0.0",
+    "ws": "^8.18.3"
+  }
+}

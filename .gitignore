@@ -1,0 +1,37 @@
+# Node.js dependencies
+node_modules/
+
+# Runtime caches, session cookies, self-signed TLS private keys & local audio (NEVER commit)
+pc-bridge/cache/
+pc-bridge/music/
+tls-cert.json
+qq-session.json
+*.pem
+*.key
+*.crt
+
+# RayNeo rApp build & dev outputs
+lyrics-hud/build/
+.rapp-dev/
+*.rpk
+
+# Flutter build & ephemeral outputs
+pc-app/build/
+pc-app/.dart_tool/
+pc-app/.flutter-plugins
+pc-app/.flutter-plugins-dependencies
+pc-app/windows/flutter/ephemeral/
+
+# Portable release bundles, throwaway probes & local shortcuts
+dist/
+audio-probe/
+*.lnk
+*.log
+*.zip
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/

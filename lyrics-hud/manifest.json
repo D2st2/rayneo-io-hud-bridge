@@ -1,0 +1,34 @@
+{
+  "package": "com.tzu.lyricshud",
+  "version": "0.3.2+1",
+  "name": "@string/app_name",
+  "lang": "system",
+  "icon": "res/app_icon.svg",
+  "scenes": {
+    "glasses": "always",
+    "phone": "always"
+  },
+  "permissions": [
+    "camera",
+    "sensors",
+    "clipboard",
+    "storageWrite"
+  ],
+  "networkHosts": [
+    "ssl.ptlogin2.qq.com",
+    "ssl.ptlogin2.graph.qq.com",
+    "ptlogin2.graph.qq.com",
+    "graph.qq.com",
+    "open.weixin.qq.com",
+    "lp.open.weixin.qq.com",
+    "u.y.qq.com",
+    "c.y.qq.com",
+    "c6.y.qq.com",
+    "y.qq.com",
+    "aqqmusic.tc.qq.com",
+    "ws.stream.qqmusic.qq.com",
+    "dl.stream.qqmusic.qq.com",
+    "isure.stream.qqmusic.qq.com",
+    "lrclib.net"
+  ]
+}
