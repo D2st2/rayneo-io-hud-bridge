@@ -3,10 +3,14 @@ export type HudLayoutMode = 'four' | 'triple' | 'dual' | 'bilingual'
 export type FontScaleMode = 'normal' | 'large'
 export type PlayStatus = 'playing' | 'paused' | 'stopped'
 
+// Compact word-level karaoke tuple: [startMs, durationMs, text]
+export type LyricWord = readonly [number, number, string]
+
 export interface LyricLine {
   timeMs: number
   text: string
   trans?: string
+  w?: readonly LyricWord[]
 }
 
 export interface QQSession {
@@ -67,6 +71,8 @@ export interface AppSettings {
   fontScale: FontScaleMode
   headUpOnly: boolean
   invertWheel: boolean
+  karaokeSweep: boolean
+  rhythmWave: boolean
   offsetMs: number
   headBaselinePitchRad: number
 }

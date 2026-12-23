@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -83,6 +84,7 @@ class _DashboardHomeState extends State<DashboardHome>
   String _lastTooltip = '';
   Timer? _pollTimer;
   Timer? _tickTimer;
+  double _wavePhase = 0.0;
 
   @override
   void initState() {
@@ -100,9 +102,11 @@ class _DashboardHomeState extends State<DashboardHome>
     _pollTimer = Timer.periodic(const Duration(milliseconds: 900), (_) {
       _refreshOnce();
     });
-    _tickTimer = Timer.periodic(const Duration(milliseconds: 280), (_) {
+    _tickTimer = Timer.periodic(const Duration(milliseconds: 33), (_) {
       if (mounted && _status.playback.status == 'playing') {
-        setState(() {});
+        setState(() {
+          _wavePhase = (_wavePhase + 0.16) % (math.pi * 200);
+        });
       }
     });
   }
@@ -636,15 +640,20 @@ class _DashboardHomeState extends State<DashboardHome>
 
   Widget _buildLyricsCard() {
     final pb = _status.playback;
+    final isPlaying = pb.status == 'playing';
     final livePos = pb.livePositionMs();
     final pct = pb.durationMs > 0 ? (livePos / pb.durationMs).clamp(0.0, 1.0) : 0.0;
     final idx = findActiveLyricIndex(_status.lyrics, livePos);
     final prevLine = idx > 0 ? _status.lyrics[idx - 1].text : '';
-    final curLine = idx >= 0 ? _status.lyrics[idx].text : '— 等待 QQ 音乐播放 —';
-    final nextLine =
-        idx >= 0 && idx + 1 < _status.lyrics.length ? _status.lyrics[idx + 1].text : '';
+    final curObj = idx >= 0 && idx < _status.lyrics.length ? _status.lyrics[idx] : null;
+    final nextObj = idx >= 0 && idx + 1 < _status.lyrics.length ? _status.lyrics[idx + 1] : null;
+    final curLine = curObj?.text ?? '— 等待 QQ 音乐播放 —';
+    final nextLine = (curObj != null && curObj.trans.isNotEmpty)
+        ? curObj.trans
+        : (nextObj?.text ?? '');
     final next2Line =
         idx >= 0 && idx + 2 < _status.lyrics.length ? _status.lyrics[idx + 2].text : '';
+    final karaoke = computeKaraokeProgress(curObj, nextObj, livePos);
 
     return _panelCard(
       title: 'QQ 音乐实时歌词（Windows SMTC）',
@@ -693,17 +702,50 @@ class _DashboardHomeState extends State<DashboardHome>
                   style: const TextStyle(fontSize: 12, color: _dim),
                 ),
               const SizedBox(height: 4),
-              Text(
-                curLine,
-                maxLines: 2,
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
+              if (curObj != null)
+                ShaderMask(
+                  blendMode: BlendMode.srcIn,
+                  shaderCallback: (bounds) {
+                    final p = karaoke.progress.clamp(0.0, 1.0);
+                    return LinearGradient(
+                      colors: const [
+                        Color(0xFF00E59B),
+                        Color(0xFF00E59B),
+                        Color(0xFFD0DED9),
+                        Color(0xFFD0DED9),
+                      ],
+                      stops: [
+                        0.0,
+                        p,
+                        (p + 0.015).clamp(0.0, 1.0),
+                        1.0,
+                      ],
+                    ).createShader(bounds);
+                  },
+                  child: Text(
+                    curLine,
+                    maxLines: 1,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                )
+              else
+                Text(
+                  curLine,
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
                 ),
-              ),
               if (nextLine.isNotEmpty) ...[
                 const SizedBox(height: 5),
                 Text(
@@ -722,6 +764,18 @@ class _DashboardHomeState extends State<DashboardHome>
                   style: const TextStyle(fontSize: 12, color: _dim),
                 ),
               ],
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                height: 22,
+                child: CustomPaint(
+                  painter: _RhythmWavePainter(
+                    phase: _wavePhase,
+                    energy: karaoke.vocalEnergy,
+                    playing: isPlaying,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -930,4 +984,63 @@ class _DashboardHomeState extends State<DashboardHome>
       ],
     );
   }
+}
+
+class _RhythmWavePainter extends CustomPainter {
+  final double phase;
+  final double energy;
+  final bool playing;
+
+  const _RhythmWavePainter({
+    required this.phase,
+    required this.energy,
+    required this.playing,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const count = 32;
+    const barW = 3.5;
+    const gap = 4.5;
+    const step = barW + gap;
+    final totalW = count * step - gap;
+    final startX = (size.width - totalW) / 2;
+    final midY = size.height / 2;
+    final maxH = math.max(4.0, size.height - 2);
+
+    final paint = Paint()..style = PaintingStyle.fill;
+
+    for (int i = 0; i < count; i++) {
+      final dist = (i - (count - 1) / 2).abs() / ((count - 1) / 2);
+      final env = math.exp(-dist * dist * 2.35);
+
+      double h;
+      if (playing) {
+        final w1 = math.sin(phase * 1.15 + i * 0.52);
+        final w2 = math.cos(phase * 1.85 - i * 0.78);
+        final w3 = math.sin(phase * 0.62 + dist * 4.0);
+        final raw = 0.22 + 0.78 * math.max(0.0, 0.52 + 0.24 * w1 + 0.16 * w2 + 0.12 * w3);
+        h = (env * raw * (0.55 + 0.45 * energy) * maxH).clamp(2.5, maxH);
+        paint.color = Color.lerp(
+          const Color(0xFF00E59B),
+          const Color(0xFF8F7CFF),
+          dist,
+        )!;
+      } else {
+        h = dist < 0.45 ? 3.0 : 2.0;
+        paint.color = const Color(0xFF223630);
+      }
+
+      final x = startX + i * step;
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(x, midY - h / 2, barW, h),
+        const Radius.circular(2),
+      );
+      canvas.drawRRect(rect, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RhythmWavePainter old) =>
+      old.phase != phase || old.energy != energy || old.playing != playing;
 }

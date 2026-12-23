@@ -1,4 +1,5 @@
 import {
+  State,
   WebSocketClient,
   audioPlayback,
   clipboard,
@@ -21,7 +22,7 @@ import {
   type Timeout,
   type Unsubscribe,
 } from 'rapp'
-import { findActiveLyricIndex, formatTimeMs } from './lrc'
+import { computeKaraokeSlice, findActiveLyricIndex, formatTimeMs, measureVisualUnits } from './lrc'
 import {
   BUILTIN_CHARTS,
   fetchDaily30TracksDirect,
@@ -60,8 +61,18 @@ const DEFAULT_SETTINGS: AppSettings = {
   fontScale: 'normal',
   headUpOnly: false,
   invertWheel: false,
+  karaokeSweep: true,
+  rhythmWave: true,
   offsetMs: 0,
   headBaselinePitchRad: 0,
+}
+
+@State
+class WaveCanvasModel {
+  phase = 0
+  energy = 0.25
+  playing = false
+  enabled = true
 }
 
 function truncateVisual(input: string, maxUnits: number): string {
@@ -99,16 +110,24 @@ export class LyricsHudStore {
 
   readonly prevLyric = state('')
   readonly currentLyric = state('打开手机「连电脑」或「歌单」即可显示歌词')
+  readonly currentLyricSung = state('')
+  readonly currentLyricRest = state('打开手机「连电脑」或「歌单」即可显示歌词')
+  readonly currentLyricRestColor = state(0xb8ccc5)
+  readonly activeLineFontSize = state(18)
   readonly nextLyric = state('滚轮切歌 · 单击暂停/播放')
   readonly next2Lyric = state('')
   readonly hudSubLine = state('滚轮切歌 · 单击暂停/播放')
   readonly hudOpacity = state(1.0)
+  readonly waveCanvas = state(new WaveCanvasModel())
+  readonly waveRowHeight = state(14)
 
   // Layout & typography reactive states (no conditional UI branches needed!)
   readonly layoutMode = state<HudLayoutMode>('four')
   readonly layoutLabel = state('当前：四行沉浸')
   readonly fontScale = state<FontScaleMode>('normal')
   readonly fontLabel = state('字号：标准')
+  readonly karaokeLabel = state('追显：逐字扫光')
+  readonly waveLabel = state('波纹：已开启')
   readonly mainFontSize = state(20)
   readonly subFontSize = state(15)
   readonly prevFontSize = state(13)
@@ -198,6 +217,9 @@ export class LyricsHudStore {
   private baseWallMs = 0
   private durationMs = 0
   private currentLineIdx = -2
+  private lastKaraokeCount = -1
+  private lastWavePhase = 0
+  private lastVocalEnergy = 0.3
   private tickTimer: Timeout | null = null
   private hintResetTimer: Timeout | null = null
 
@@ -262,6 +284,8 @@ export class LyricsHudStore {
           fontScale: (savedSettings.fontScale as FontScaleMode) || 'normal',
           headUpOnly: Boolean(savedSettings.headUpOnly),
           invertWheel: Boolean(savedSettings.invertWheel),
+          karaokeSweep: savedSettings.karaokeSweep === undefined ? true : Boolean(savedSettings.karaokeSweep),
+          rhythmWave: savedSettings.rhythmWave === undefined ? true : Boolean(savedSettings.rhythmWave),
           offsetMs: Number(savedSettings.offsetMs || 0),
           headBaselinePitchRad: Number(savedSettings.headBaselinePitchRad || 0),
         }
@@ -303,6 +327,8 @@ export class LyricsHudStore {
         fontScale: this.settings.fontScale,
         headUpOnly: this.settings.headUpOnly,
         invertWheel: this.settings.invertWheel,
+        karaokeSweep: this.settings.karaokeSweep,
+        rhythmWave: this.settings.rhythmWave,
         offsetMs: this.settings.offsetMs,
         headBaselinePitchRad: this.settings.headBaselinePitchRad,
       })
@@ -370,6 +396,11 @@ export class LyricsHudStore {
 
     const isLarge = this.settings.fontScale === 'large'
     this.fontLabel.set(isLarge ? '字号：大号' : '字号：标准')
+    this.karaokeLabel.set(this.settings.karaokeSweep ? '追显：逐字扫光' : '追显：经典整行')
+    this.waveLabel.set(this.settings.rhythmWave ? '波纹：已开启' : '波纹：已关闭')
+    this.waveRowHeight.set(this.settings.rhythmWave ? 14 : 0)
+    this.currentLyricRestColor.set(this.settings.karaokeSweep ? 0xb8ccc5 : 0xffffff)
+    this.syncWaveCanvasState(false)
 
     if (this.settings.layoutMode === 'four') {
       this.layoutLabel.set('当前：四行沉浸')
@@ -454,6 +485,21 @@ export class LyricsHudStore {
     this.updateLocalClock()
     void this.persistSettings()
     this.flashHint(this.settings.invertWheel ? '滚轮反转' : '滚轮正向')
+  }
+
+  setKaraokeSweep(enabled: boolean): void {
+    this.settings.karaokeSweep = enabled
+    this.lastKaraokeCount = -1
+    this.applySettingsToStates()
+    void this.persistSettings()
+    this.flashHint(enabled ? '逐字追显' : '经典整行')
+  }
+
+  setRhythmWave(enabled: boolean): void {
+    this.settings.rhythmWave = enabled
+    this.applySettingsToStates()
+    void this.persistSettings()
+    this.flashHint(enabled ? '波纹已开' : '波纹已关')
   }
 
   adjustOffset(deltaMs: number): void {
@@ -905,7 +951,7 @@ export class LyricsHudStore {
     }
 
     this.setTrackDisplay(track.title, track.artist, 'paused', 0, track.durationMs, [])
-    this.currentLyric.set(`正在缓冲：${track.title}`)
+    this.setPlainCurrentLine(`正在缓冲：${track.title}`)
     this.hudSubLine.set(track.artist)
     this.flashHint(`⏳ ${track.title}`)
     this.onlineStatusText.set(`正在缓冲：${track.title}...`)
@@ -922,14 +968,14 @@ export class LyricsHudStore {
 
     if (!audioPath) {
       this.setTrackDisplay(track.title, track.artist, 'stopped', 0, track.durationMs, lines)
-      this.currentLyric.set('该曲需登录 QQ 音乐会员/绿钻，滚轮切下一首')
+      this.setPlainCurrentLine('该曲需登录 QQ 音乐会员/绿钻，滚轮切下一首')
       this.onlineStatusText.set(`无法播放「${track.title}」：请确认账号权限`)
       return
     }
 
     this.setTrackDisplay(track.title, track.artist, 'playing', 0, track.durationMs, lines)
     if (lines.length === 0) {
-      this.currentLyric.set(`${track.title} · 暂无同步歌词`)
+      this.setPlainCurrentLine(`${track.title} · 暂无同步歌词`)
       this.hudSubLine.set(track.artist)
     }
     this.onlineStatusText.set(`▶ 正在播放：${track.title}`)
@@ -1262,7 +1308,7 @@ export class LyricsHudStore {
       if (st) {
         this.applyPcPlayback(st, msg.lyricsLoading ? [] : undefined)
         if (msg.lyricsLoading) {
-          this.currentLyric.set('正在匹配同步歌词...')
+          this.setPlainCurrentLine('正在匹配同步歌词...')
           this.hudSubLine.set('')
         }
       }
@@ -1270,8 +1316,9 @@ export class LyricsHudStore {
       const lines = Array.isArray(msg.lines) ? (msg.lines as LyricLine[]) : []
       this.activeLines = lines
       this.currentLineIdx = -2
+      this.lastKaraokeCount = -1
       if (lines.length === 0) {
-        this.currentLyric.set(`${this.trackTitle.get()} · 暂无同步歌词`)
+        this.setPlainCurrentLine(`${this.trackTitle.get()} · 暂无同步歌词`)
         this.hudSubLine.set(this.trackArtist.get())
       } else {
         this.refreshDisplayedLyric(true)
@@ -1532,13 +1579,48 @@ export class LyricsHudStore {
   }
 
   // === Timeline Ticker & Display Sync ===
+  private fitActiveLineFontSize(text: string): number {
+    const base = this.mainFontSize.get()
+    const units = measureVisualUnits(text)
+    if (units <= 38) return base
+    if (units <= 46) return Math.max(16, base - 2)
+    if (units <= 56) return Math.max(15, base - 4)
+    return 14
+  }
+
+  private setPlainCurrentLine(text: string): void {
+    this.currentLyric.set(text)
+    this.currentLyricSung.set('')
+    this.currentLyricRest.set(text)
+    this.activeLineFontSize.set(this.fitActiveLineFontSize(text))
+    this.lastKaraokeCount = -1
+  }
+
+  private syncWaveCanvasState(advancePhase: boolean): void {
+    const playing = this.playStatus.get() === 'playing'
+    const enabled = this.settings.rhythmWave
+    if (advancePhase && playing && enabled) {
+      this.lastWavePhase = (this.lastWavePhase + 0.42) % 628.318
+    }
+    this.waveCanvas.update(draft => {
+      draft.phase = this.lastWavePhase
+      draft.energy = playing ? this.lastVocalEnergy : 0.15
+      draft.playing = playing
+      draft.enabled = enabled
+    })
+  }
+
   private setPlayStatus(status: PlayStatus): void {
+    const changed = this.playStatus.get() !== status
     this.playStatus.set(status)
     this.playButtonLabel.set(status === 'playing' ? '暂停' : '播放')
     const icon = status === 'playing' ? '▶' : '⏸'
     const t = this.trackTitle.get()
     const a = this.trackArtist.get()
     this.trackHeader.set(a ? `${icon} ${t} · ${a}` : `${icon} ${t}`)
+    if (changed) {
+      this.syncWaveCanvasState(false)
+    }
   }
 
   private setTrackDisplay(
@@ -1558,6 +1640,7 @@ export class LyricsHudStore {
     if (replaceLines !== undefined) {
       this.activeLines = replaceLines
       this.currentLineIdx = -2
+      this.lastKaraokeCount = -1
     }
     this.refreshDisplayedLyric(true)
   }
@@ -1584,12 +1667,15 @@ export class LyricsHudStore {
     this.tickTimer = timers.setInterval(() => {
       if (this.playStatus.get() === 'playing') {
         this.refreshDisplayedLyric(false)
+        if (this.settings.rhythmWave) {
+          this.syncWaveCanvasState(true)
+        }
       }
       tickCount += 1
-      if (tickCount % 50 === 0) {
+      if (tickCount % 70 === 0) {
         this.updateLocalClock()
       }
-    }, 120)
+    }, 85)
   }
 
   private refreshDisplayedLyric(force: boolean): void {
@@ -1603,26 +1689,59 @@ export class LyricsHudStore {
 
     const effectiveMs = Math.max(0, posMs + this.settings.offsetMs)
     const idx = findActiveLyricIndex(this.activeLines, effectiveMs)
-    if (!force && idx === this.currentLineIdx) return
-    this.currentLineIdx = idx
+    const lineChanged = force || idx !== this.currentLineIdx
 
     const prev = idx > 0 ? this.activeLines[idx - 1] : null
     const cur = idx >= 0 ? this.activeLines[idx] : null
     const next = idx + 1 < this.activeLines.length ? this.activeLines[idx + 1] : null
     const next2 = idx + 2 < this.activeLines.length ? this.activeLines[idx + 2] : null
 
-    const showPrev = this.settings.layoutMode === 'triple' || this.settings.layoutMode === 'four'
-    const showExtra = this.settings.layoutMode === 'four'
+    if (lineChanged) {
+      this.currentLineIdx = idx
+      this.lastKaraokeCount = -1
 
-    this.prevLyric.set(showPrev && prev ? prev.text : '')
-    this.currentLyric.set(cur ? cur.text : `${this.trackTitle.get()} · 准备开唱`)
-    this.nextLyric.set(next ? next.text : '')
-    this.next2Lyric.set(showExtra && next2 ? next2.text : '')
+      const showPrev = this.settings.layoutMode === 'triple' || this.settings.layoutMode === 'four'
+      const showExtra = this.settings.layoutMode === 'four'
+      const curText = cur ? cur.text : `${this.trackTitle.get()} · 准备开唱`
 
-    if (this.settings.layoutMode === 'bilingual') {
-      this.hudSubLine.set(cur?.trans || (next ? next.text : ''))
-    } else {
-      this.hudSubLine.set(next ? next.text : '')
+      this.prevLyric.set(showPrev && prev ? prev.text : '')
+      this.currentLyric.set(curText)
+      this.activeLineFontSize.set(this.fitActiveLineFontSize(curText))
+      this.nextLyric.set(next ? next.text : '')
+      this.next2Lyric.set(showExtra && next2 ? next2.text : '')
+
+      if (this.settings.layoutMode === 'bilingual') {
+        this.hudSubLine.set(cur?.trans || (next ? next.text : ''))
+      } else {
+        this.hudSubLine.set(next ? next.text : '')
+      }
+    }
+
+    // Update emerald karaoke sweep prefix/suffix + vocal energy for rhythm wave
+    if (!cur) {
+      if (lineChanged) {
+        this.currentLyricSung.set('')
+        this.currentLyricRest.set(`${this.trackTitle.get()} · 准备开唱`)
+        this.lastVocalEnergy = 0.25
+      }
+      return
+    }
+
+    const slice = computeKaraokeSlice(cur, next, effectiveMs)
+    this.lastVocalEnergy = this.lastVocalEnergy * 0.45 + slice.vocalEnergy * 0.55
+
+    if (!this.settings.karaokeSweep) {
+      if (lineChanged) {
+        this.currentLyricSung.set('')
+        this.currentLyricRest.set(cur.text)
+      }
+      return
+    }
+
+    if (lineChanged || slice.sungCount !== this.lastKaraokeCount) {
+      this.lastKaraokeCount = slice.sungCount
+      this.currentLyricSung.set(slice.sung)
+      this.currentLyricRest.set(slice.rest)
     }
   }
 

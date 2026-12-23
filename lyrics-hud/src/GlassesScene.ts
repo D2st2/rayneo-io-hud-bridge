@@ -1,5 +1,6 @@
 import {
   Column,
+  Custom,
   Dimension,
   InputEvent,
   KeyEvent,
@@ -26,9 +27,64 @@ const HUD_COLORS = {
   ag5hFill: 0x8f7cff,
   ag7dFill: 0xc292ff,
   prevText: 0x5c736b,
-  mainText: 0xffffff,
+  karaokeSung: 0x02e5a0, // QQ Music signature emerald highlight
   next2Text: 0x76948a,
   divider: 0x182b24,
+  waveCore: 0x02e5a0,
+  waveMid: 0x46e5c8,
+  waveEdge: 0x8f7cff,
+  waveIdle: 0x253d35,
+}
+
+const WAVE_BAR_COUNT = 28
+const WAVE_BAR_W = 3
+const WAVE_BAR_STEP = 8 // 3px bar + 5px gap => 28*8 - 5 = 219px centered span
+
+function RhythmWaveBar(): UI {
+  return Custom({
+    bind: hudStore.waveCanvas,
+    draw: ({ context, canvas, rect }) => {
+      if (!rect) return
+      canvas.clear(HUD_COLORS.bg)
+      if (!context.enabled) return
+
+      const spanW = WAVE_BAR_COUNT * WAVE_BAR_STEP - (WAVE_BAR_STEP - WAVE_BAR_W)
+      const startX = rect.x + Math.round((rect.width - spanW) / 2)
+      const midY = rect.y + rect.height / 2
+      const maxH = Math.max(4, rect.height - 2)
+      const phase = context.phase
+      const energy = context.energy
+      const playing = context.playing
+
+      for (let i = 0; i < WAVE_BAR_COUNT; i++) {
+        const dist = Math.abs(i - (WAVE_BAR_COUNT - 1) / 2) / ((WAVE_BAR_COUNT - 1) / 2)
+        const env = Math.exp(-dist * dist * 2.3)
+
+        let h: number
+        let color: number
+        if (playing) {
+          const w1 = Math.sin(phase * 1.15 + i * 0.56)
+          const w2 = Math.cos(phase * 1.85 - i * 0.82)
+          const w3 = Math.sin(phase * 0.65 + dist * 4.2)
+          const raw = 0.24 + 0.76 * Math.max(0, 0.52 + 0.24 * w1 + 0.16 * w2 + 0.12 * w3)
+          const scaled = env * raw * (0.58 + 0.42 * energy)
+          h = Math.max(2, Math.min(maxH, Math.round(scaled * maxH)))
+          color = dist < 0.36 ? HUD_COLORS.waveCore : dist < 0.7 ? HUD_COLORS.waveMid : HUD_COLORS.waveEdge
+        } else {
+          // Subtle resting dots when paused/stopped
+          h = dist < 0.45 ? 2 : 1
+          color = HUD_COLORS.waveIdle
+        }
+
+        const x = startX + i * WAVE_BAR_STEP
+        const y = Math.round(midY - h / 2)
+        canvas.drawRect({ color, style: 'fill' }, x, y, WAVE_BAR_W, h)
+      }
+    },
+  }).style({
+    width: 508,
+    height: hudStore.waveRowHeight,
+  })
 }
 
 function UnifiedHudView(): UI {
@@ -65,7 +121,10 @@ function UnifiedHudView(): UI {
       }),
     ]).style({ width: Dimension.percent(1.0) }),
 
-    // === Center 4-Line Lyrics Area (prev + current + next1/trans + next2) ===
+    // === Live Music Rhythm Wave Visualizer (28-bar symmetric micro-LED spectrum) ===
+    RhythmWaveBar(),
+
+    // === Center 4-Line Lyrics Area with Emerald Karaoke Sweep on Current Line ===
     Column({ align: 'center', justify: 'center' }, [
       Text({ str: hudStore.prevLyric, maxLines: 1, align: 'center' }).style({
         width: Dimension.percent(1.0),
@@ -74,12 +133,21 @@ function UnifiedHudView(): UI {
         textColor: HUD_COLORS.prevText,
       }),
       Space(2),
-      Text({ str: hudStore.currentLyric, maxLines: 2, align: 'center' }).style({
+      // Active Karaoke Line: vivid emerald sung prefix + crisp soft-white remaining suffix
+      Row({ align: 'center', justify: 'center' }, [
+        Text({ str: hudStore.currentLyricSung, maxLines: 1 }).style({
+          fontSize: hudStore.activeLineFontSize,
+          textColor: HUD_COLORS.karaokeSung,
+        }),
+        Text({ str: hudStore.currentLyricRest, maxLines: 1 }).style({
+          fontSize: hudStore.activeLineFontSize,
+          textColor: hudStore.currentLyricRestColor,
+        }),
+      ]).style({
         width: Dimension.percent(1.0),
-        fontSize: hudStore.mainFontSize,
-        textColor: HUD_COLORS.mainText,
+        height: 26,
       }),
-      Space(3),
+      Space(2),
       Text({ str: hudStore.hudSubLine, maxLines: 1, align: 'center' }).style({
         width: Dimension.percent(1.0),
         fontSize: hudStore.subFontSize,
@@ -171,7 +239,7 @@ function UnifiedHudView(): UI {
       ]).style({ width: Dimension.percent(1.0) }),
       Space(4),
 
-      // Layer 3: Dedicated Full-Width Live Agent Tasks Bar (supports 1 full-title OR 2 parallel tasks cleanly!)
+      // Layer 3: Dedicated Full-Width Live Agent Tasks Bar
       Row({ align: 'center', justify: 'between' }, [
         Text({ str: hudStore.hudTaskLeft, maxLines: 1 }).style({
           width: hudStore.hudTaskLeftWidth,

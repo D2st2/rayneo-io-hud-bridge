@@ -700,6 +700,38 @@ function SettingsPage(scrollHeight: State<number>): UI {
           RectAction('标准字号', 152, 36, C.pill, C.text, () => hudStore.setFontScale('normal'), 13),
           RectAction('大号清晰', 152, 36, C.pill, C.text, () => hudStore.setFontScale('large'), 13),
         ]).style({ width: Dimension.percent(1.0) }),
+        Space(14),
+        Row({ align: 'center', justify: 'between' }, [
+          Text({ str: '卡拉 OK 逐字追显', maxLines: 1 }).style({
+            fontSize: 14,
+            textColor: C.text,
+          }),
+          Text({ str: hudStore.karaokeLabel, maxLines: 1, align: 'end' }).style({
+            fontSize: 12,
+            textColor: C.accent,
+          }),
+        ]).style({ width: Dimension.percent(1.0) }),
+        Space(10),
+        Row({ align: 'center', justify: 'between' }, [
+          RectAction('逐字追显', 152, 36, C.accent, C.accentText, () => hudStore.setKaraokeSweep(true), 13),
+          RectAction('经典整行', 152, 36, C.pill, C.text, () => hudStore.setKaraokeSweep(false), 13),
+        ]).style({ width: Dimension.percent(1.0) }),
+        Space(14),
+        Row({ align: 'center', justify: 'between' }, [
+          Text({ str: '音乐律动波纹', maxLines: 1 }).style({
+            fontSize: 14,
+            textColor: C.text,
+          }),
+          Text({ str: hudStore.waveLabel, maxLines: 1, align: 'end' }).style({
+            fontSize: 12,
+            textColor: C.accent,
+          }),
+        ]).style({ width: Dimension.percent(1.0) }),
+        Space(10),
+        Row({ align: 'center', justify: 'between' }, [
+          RectAction('开启波纹', 152, 36, C.accent, C.accentText, () => hudStore.setRhythmWave(true), 13),
+          RectAction('关闭波纹', 152, 36, C.pill, C.text, () => hudStore.setRhythmWave(false), 13),
+        ]).style({ width: Dimension.percent(1.0) }),
       ]).style({ width: Dimension.percent(1.0), borderRadius: 18 }),
 
       Space(12),

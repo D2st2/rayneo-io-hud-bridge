@@ -1,19 +1,50 @@
+class LyricWord {
+  final int startMs;
+  final int durMs;
+  final String text;
+
+  const LyricWord({
+    required this.startMs,
+    required this.durMs,
+    required this.text,
+  });
+
+  factory LyricWord.fromList(List<dynamic> raw) => LyricWord(
+        startMs: raw.isNotEmpty && raw[0] is num ? (raw[0] as num).toInt() : 0,
+        durMs: raw.length > 1 && raw[1] is num ? (raw[1] as num).toInt() : 100,
+        text: raw.length > 2 ? (raw[2] ?? '').toString() : '',
+      );
+}
+
 class LyricLine {
   final int timeMs;
   final String text;
   final String trans;
+  final List<LyricWord> words;
 
   const LyricLine({
     required this.timeMs,
     required this.text,
     this.trans = '',
+    this.words = const [],
   });
 
-  factory LyricLine.fromJson(Map<String, dynamic> j) => LyricLine(
-        timeMs: (j['timeMs'] as num?)?.toInt() ?? 0,
-        text: (j['text'] ?? '').toString(),
-        trans: (j['trans'] ?? '').toString(),
-      );
+  factory LyricLine.fromJson(Map<String, dynamic> j) {
+    final rawW = j['w'];
+    final parsedWords = rawW is List
+        ? rawW
+            .whereType<List<dynamic>>()
+            .map(LyricWord.fromList)
+            .where((w) => w.text.isNotEmpty)
+            .toList()
+        : const <LyricWord>[];
+    return LyricLine(
+      timeMs: (j['timeMs'] as num?)?.toInt() ?? 0,
+      text: (j['text'] ?? '').toString(),
+      trans: (j['trans'] ?? '').toString(),
+      words: parsedWords,
+    );
+  }
 }
 
 class PlaybackState {
@@ -346,4 +377,69 @@ int findActiveLyricIndex(List<LyricLine> lines, int posMs) {
     }
   }
   return idx;
+}
+
+class KaraokeProgress {
+  final double progress; // 0.0 .. 1.0 pixel-smooth sweep fraction
+  final double vocalEnergy; // 0.2 .. 1.0 syllable attack pulse
+
+  const KaraokeProgress({required this.progress, required this.vocalEnergy});
+}
+
+double _visualUnits(String s) {
+  double u = 0;
+  for (final r in s.runes) {
+    u += r > 127 ? 2.0 : 1.0;
+  }
+  return u;
+}
+
+KaraokeProgress computeKaraokeProgress(
+  LyricLine? line,
+  LyricLine? nextLine,
+  int posMs,
+) {
+  if (line == null || line.text.isEmpty) {
+    return const KaraokeProgress(progress: 0.0, vocalEnergy: 0.2);
+  }
+
+  if (line.words.isNotEmpty) {
+    double totalUnits = 0;
+    double sungUnits = 0;
+    double energy = 0.3;
+
+    for (final w in line.words) {
+      final units = _visualUnits(w.text);
+      totalUnits += units;
+      final dur = w.durMs > 40 ? w.durMs : 40;
+      if (posMs >= w.startMs + dur) {
+        sungUnits += units;
+      } else if (posMs > w.startMs) {
+        final frac = ((posMs - w.startMs) / dur).clamp(0.0, 1.0);
+        sungUnits += units * frac;
+        energy = (0.55 + 0.45 * (1.0 - frac * 0.7)).clamp(0.25, 1.0);
+      }
+    }
+
+    final p = totalUnits > 0 ? (sungUnits / totalUnits).clamp(0.0, 1.0) : 0.0;
+    return KaraokeProgress(
+      progress: p,
+      vocalEnergy: p >= 0.99 ? 0.28 : energy,
+    );
+  }
+
+  final start = line.timeMs;
+  final rawSpan = (nextLine != null && nextLine.timeMs > start + 250)
+      ? (nextLine.timeMs - start).clamp(600, 9000)
+      : 4200;
+  final singDur = (rawSpan * 0.88).clamp(600, 9000);
+  final elapsed = posMs - start;
+  if (elapsed <= 0) {
+    return const KaraokeProgress(progress: 0.0, vocalEnergy: 0.28);
+  }
+  final p = (elapsed / singDur).clamp(0.0, 1.0);
+  return KaraokeProgress(
+    progress: p,
+    vocalEnergy: p >= 0.99 ? 0.28 : 0.68,
+  );
 }

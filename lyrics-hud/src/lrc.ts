@@ -103,3 +103,130 @@ export function findActiveLyricIndex(lines: readonly LyricLine[], positionMs: nu
   }
   return ans
 }
+
+export interface KaraokeSlice {
+  sung: string
+  rest: string
+  sungCount: number
+  progress: number // 0.0 .. 1.0
+  vocalEnergy: number // 0.2 .. 1.0 (peaks at syllable attacks)
+}
+
+function charSpeechWeight(ch: string): number {
+  const code = ch.charCodeAt(0)
+  if (ch === ' ' || ch === '\t') return 0.3
+  if (/[,.;:!?'"""''()（）\-—~·、，。！？]/.test(ch)) return 0.35
+  return code > 127 ? 1.85 : 0.9
+}
+
+export function measureVisualUnits(text: string): number {
+  let u = 0
+  for (const ch of text) {
+    u += ch.charCodeAt(0) > 127 ? 2 : 1
+  }
+  return u
+}
+
+/**
+ * Compute karaoke sweep split (sung prefix + unsung suffix) and live vocal energy.
+ * Uses exact YRC word timestamps `line.w` when present, and falls back to speech-weighted interpolation.
+ */
+export function computeKaraokeSlice(
+  line: LyricLine | null,
+  nextLine: LyricLine | null,
+  positionMs: number,
+): KaraokeSlice {
+  if (!line || !line.text) {
+    return { sung: '', rest: '', sungCount: 0, progress: 0, vocalEnergy: 0.25 }
+  }
+
+  const text = line.text
+  const words = line.w
+
+  // Path 1: Real word-level timestamps [[startMs, durMs, wordText], ...]
+  if (Array.isArray(words) && words.length > 0) {
+    let full = ''
+    let sung = ''
+    let sungLen = 0
+    let totalLen = 0
+    let activeEnergy = 0.32
+
+    for (let i = 0; i < words.length; i++) {
+      const [ws, wd, wt] = words[i]
+      const token = String(wt || '')
+      if (!token) continue
+      const chars = Array.from(token)
+      totalLen += chars.length
+      full += token
+
+      const dur = Math.max(40, Number(wd || 0))
+      if (positionMs >= ws + dur) {
+        sung += token
+        sungLen += chars.length
+      } else if (positionMs > ws) {
+        const frac = Math.max(0, Math.min(1, (positionMs - ws) / dur))
+        // Highlight current word smoothly letter-by-letter (always at least 1 char once onset passes)
+        const take = Math.max(1, Math.min(chars.length, Math.ceil(chars.length * frac)))
+        sung += chars.slice(0, take).join('')
+        sungLen += take
+        // Energy peaks sharply right on syllable attack, decays gently during sustained hold
+        activeEnergy = 0.52 + 0.48 * Math.exp(-frac * 2.2)
+      }
+    }
+
+    const fullChars = Array.from(full)
+    const clamped = Math.max(0, Math.min(fullChars.length, sungLen))
+    const rest = fullChars.slice(clamped).join('')
+    const progress = totalLen > 0 ? clamped / totalLen : 0
+    return {
+      sung,
+      rest,
+      sungCount: clamped,
+      progress,
+      vocalEnergy: clamped >= totalLen ? 0.3 : activeEnergy,
+    }
+  }
+
+  // Path 2: Speech-weighted smooth fallback for line-only LRC
+  const chars = Array.from(text)
+  const start = line.timeMs
+  const rawSpan = nextLine && nextLine.timeMs > start + 250
+    ? Math.min(9000, nextLine.timeMs - start)
+    : 4200
+  const singDur = Math.max(600, rawSpan * 0.88)
+  const elapsed = positionMs - start
+
+  if (elapsed <= 0) {
+    return { sung: '', rest: text, sungCount: 0, progress: 0, vocalEnergy: 0.3 }
+  }
+  if (elapsed >= singDur) {
+    return { sung: text, rest: '', sungCount: chars.length, progress: 1, vocalEnergy: 0.3 }
+  }
+
+  let totalW = 0
+  const weights: number[] = []
+  for (const ch of chars) {
+    const w = charSpeechWeight(ch)
+    weights.push(w)
+    totalW += w
+  }
+
+  const targetW = (elapsed / singDur) * totalW
+  let acc = 0
+  let count = 0
+  for (let i = 0; i < weights.length; i++) {
+    acc += weights[i]
+    count = i + 1
+    if (acc >= targetW) break
+  }
+
+  const progress = Math.max(0, Math.min(1, elapsed / singDur))
+  const localPulse = 0.55 + 0.38 * Math.abs(Math.sin((elapsed / 260) * Math.PI))
+  return {
+    sung: chars.slice(0, count).join(''),
+    rest: chars.slice(count).join(''),
+    sungCount: count,
+    progress,
+    vocalEnergy: localPulse,
+  }
+}

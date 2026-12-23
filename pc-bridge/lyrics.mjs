@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3; // v3 adds aligned word-level karaoke timestamps `w: [[startMs, durMs, text], ...]`
 const FALLBACK_TTL_MS = 60 * 60_000; // Non-QQ fallback expires after 1h so QQ Music recovers automatically
 
 function decodeHtmlEntities(str) {
@@ -67,6 +67,64 @@ export function parseLrc(raw) {
   return merged;
 }
 
+/**
+ * Parse NetEase YRC word-by-word format:
+ * `[lineStart,lineDur](wordStart,wordDur,0)word...`
+ * Returns [{ timeMs, durationMs, text, w: [[startMs, durMs, text], ...] }]
+ */
+export function parseYrc(raw) {
+  if (!raw || typeof raw !== 'string') return [];
+  const text = decodeHtmlEntities(raw).replace(/\r\n?/g, '\n');
+  const out = [];
+  const lineRe = /^\[(\d+),(\d+)\](.*)$/;
+  const wordRe = /\((\d+),(\d+),\d+\)([^(]*)/g;
+
+  for (const rawRow of text.split('\n')) {
+    const row = rawRow.trim();
+    if (!row || row.startsWith('{')) continue; // Skip JSON metadata header lines in YRC
+    const lm = lineRe.exec(row);
+    if (!lm) continue;
+    const lineStart = Number(lm[1]);
+    const lineDur = Number(lm[2]);
+    const body = lm[3] || '';
+
+    const words = [];
+    let full = '';
+    wordRe.lastIndex = 0;
+    let wm;
+    while ((wm = wordRe.exec(body)) !== null) {
+      const ws = Number(wm[1]);
+      const wd = Number(wm[2]);
+      const wt = wm[3] || '';
+      if (!wt) continue;
+      // Drop pure leading spaces before the very first audible token
+      if (words.length === 0 && !wt.trim()) continue;
+      words.push([ws, Math.max(1, wd), wt]);
+      full += wt;
+    }
+
+    // Trim trailing pure-whitespace tokens
+    while (words.length > 0 && !words[words.length - 1][2].trim()) {
+      const popped = words.pop();
+      full = full.slice(0, full.length - popped[2].length);
+    }
+
+    const trimmed = full.trim();
+    if (!trimmed || words.length === 0) continue;
+    // Use first word start as line anchor if lineStart is 0 while first word starts later
+    const effectiveStart = lineStart > 0 ? lineStart : words[0][0];
+    out.push({
+      timeMs: effectiveStart,
+      durationMs: lineDur,
+      text: full,
+      w: words,
+    });
+  }
+
+  out.sort((a, b) => a.timeMs - b.timeMs);
+  return out;
+}
+
 export function mergeTranslation(primaryLines, transLines) {
   if (!transLines || transLines.length === 0) return primaryLines;
   const result = primaryLines.map(item => ({ ...item }));
@@ -92,6 +150,70 @@ function normText(str) {
   return String(str ?? '')
     .toLowerCase()
     .replace(/[\s\u3000·•\-_'"`~!@#$%^&*+=|\\/:;,.<>?，。！？、；：“”‘’（）()\[\]【】《》]/g, '');
+}
+
+/**
+ * Align NetEase YRC word-by-word cadence onto QQ Music's exact line timestamps!
+ * Keeps QQ Music's zero-offset audio alignment while upgrading each line with true syllable timing.
+ */
+export function alignYrcWordsToLyrics(primaryLines, yrcLines) {
+  if (!Array.isArray(primaryLines) || primaryLines.length === 0) return primaryLines;
+  if (!Array.isArray(yrcLines) || yrcLines.length === 0) return primaryLines;
+
+  const used = new Set();
+  const yrcNorms = yrcLines.map(y => normText(y.text));
+  let alignedCount = 0;
+
+  const out = primaryLines.map((line, lineIdx) => {
+    if (Array.isArray(line.w) && line.w.length > 0) return line;
+    const targetNorm = normText(line.text);
+    if (!targetNorm || targetNorm.length < 2) return line;
+
+    // Search for the closest unused YRC line with matching text within +-6s
+    let bestIdx = -1;
+    let bestDiff = 6500;
+    for (let i = 0; i < yrcLines.length; i++) {
+      if (used.has(i)) continue;
+      const yn = yrcNorms[i];
+      if (!yn) continue;
+      const textMatch =
+        yn === targetNorm ||
+        (yn.length >= 4 && targetNorm.length >= 4 && (yn.includes(targetNorm) || targetNorm.includes(yn)));
+      if (!textMatch) continue;
+      const diff = Math.abs(yrcLines[i].timeMs - line.timeMs);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+
+    if (bestIdx < 0) return line;
+    used.add(bestIdx);
+    const y = yrcLines[bestIdx];
+    const firstWordStart = y.w[0]?.[0] ?? y.timeMs;
+    // Anchor first audible word to QQ Music's exact line.timeMs so NetEase intro shift cancels out completely
+    const delta = line.timeMs - firstWordStart;
+    const nextLineStart = lineIdx + 1 < primaryLines.length ? primaryLines[lineIdx + 1].timeMs : 0;
+
+    const shiftedWords = y.w.map(([ws, wd, wt]) => {
+      let ns = Math.max(0, Math.round(ws + delta));
+      let nd = Math.max(20, Math.round(wd));
+      if (nextLineStart > line.timeMs + 200 && ns + nd > nextLineStart + 150) {
+        nd = Math.max(20, nextLineStart - ns);
+      }
+      return [ns, nd, wt];
+    });
+
+    alignedCount++;
+    // Use the exact YRC concatenated text when attaching `w` so character/word spans match 100%
+    return {
+      ...line,
+      text: y.text.trim() || line.text,
+      w: shiftedWords,
+    };
+  });
+
+  return { lines: out, alignedCount };
 }
 
 function stripParens(str) {
@@ -121,7 +243,7 @@ function splitArtistTokens(artist) {
 function scoreCandidate(cand, target) {
   let score = 0;
 
-  // 1. Title match (compare both full & base title without parenthetical suffixes)
+  // 1. Title match
   const tFull = normText(target.title);
   const tBase = normText(stripParens(target.title));
   const cFull = normText(cand.title);
@@ -164,7 +286,7 @@ function scoreCandidate(cand, target) {
     score += matched ? 50 : -85;
   }
 
-  // 4. Album match (SMTC provides exact album name from QQ Music; skip bonus for unwanted remix/live albums!)
+  // 4. Album match (skip bonus for unwanted remix/live albums)
   const tAlb = normText(stripParens(target.album || ''));
   const cAlb = normText(stripParens(cand.album || ''));
   if (!unwantedVariant && tAlb.length >= 2 && cAlb.length >= 2) {
@@ -172,7 +294,7 @@ function scoreCandidate(cand, target) {
     else if (cAlb.includes(tAlb) || tAlb.includes(cAlb)) score += 35;
   }
 
-  // 5. Duration match (decisive between clean studio cuts, never overrides unwanted Remix/Live penalty)
+  // 5. Duration match
   if (target.durationMs > 10_000 && cand.durationMs > 10_000) {
     const diffSec = Math.abs(cand.durationMs - target.durationMs) / 1000;
     if (diffSec <= 2) score += 55;
@@ -237,7 +359,6 @@ async function searchQQMusicCandidates(query) {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
   };
 
-  // Primary: QQ Music Desktop search (has full album & duration metadata)
   for (let attempt = 0; attempt < 2; attempt++) {
     const searchJson = await fetchJson('https://u.y.qq.com/cgi-bin/musicu.fcg', {
       method: 'POST',
@@ -249,7 +370,6 @@ async function searchQQMusicCandidates(query) {
     if (attempt === 0) await new Promise(r => setTimeout(r, 250));
   }
 
-  // Secondary QQ-native channel: smartbox_new.fcg (stays on exact QQ Music lyric timing even if musicu.fcg rate-limits!)
   return await searchQQSmartboxCandidates(query);
 }
 
@@ -301,7 +421,6 @@ async function fetchQQDirectLyrics(target) {
     .filter(x => x.cand.mid)
     .sort((a, b) => b.score - a.score);
 
-  // Try top 2 positively-scored candidates (skip obviously wrong covers/remixes)
   for (const item of scored.slice(0, 2)) {
     if (item.score < -20) break;
     const lines = await fetchQQLyricByMid(item.cand.mid);
@@ -326,8 +445,8 @@ async function fetchLrclibLyrics(target) {
   if (target.album) params.set('album_name', stripParens(target.album));
   if (target.durationMs > 0) params.set('duration', String(Math.round(target.durationMs / 1000)));
 
-  const headers = { 'User-Agent': 'RayNeoLyricsHUD/0.4.3' };
-  const exact = await fetchJson(`https://lrclib.net/api/get?${params.toString()}`, { headers }, 6000);
+  const headers = { 'User-Agent': 'RayNeoLyricsHUD/0.5.0' };
+  const exact = await fetchJson(`https://lrclib.net/api/get?${params.toString()}`, { headers }, 5500);
   if (exact?.syncedLyrics) {
     const exactCand = {
       title: String(exact.trackName || exact.name || ''),
@@ -345,7 +464,7 @@ async function fetchLrclibLyrics(target) {
   }
 
   const searchParams = new URLSearchParams({ q: [target.title, cleanArtist].filter(Boolean).join(' ') });
-  const results = await fetchJson(`https://lrclib.net/api/search?${searchParams.toString()}`, { headers }, 6000);
+  const results = await fetchJson(`https://lrclib.net/api/search?${searchParams.toString()}`, { headers }, 5500);
   if (Array.isArray(results)) {
     const scored = results
       .filter(r => r && typeof r.syncedLyrics === 'string' && r.syncedLyrics.trim())
@@ -372,13 +491,16 @@ async function fetchLrclibLyrics(target) {
   return null;
 }
 
-async function fetchNeteaseLyrics(target) {
+/**
+ * Fetch BOTH standard LRC + word-by-word YRC from NetEase using strict candidate scoring.
+ */
+async function fetchNeteaseBundle(target) {
   const q = encodeURIComponent([target.title, stripParens(target.artist)].filter(Boolean).join(' '));
   const headers = {
     Referer: 'https://music.163.com/',
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
   };
-  const search = await fetchJson(`https://music.163.com/api/search/get/web?s=${q}&type=1&limit=10`, { headers }, 6000);
+  const search = await fetchJson(`https://music.163.com/api/search/get/web?s=${q}&type=1&limit=10`, { headers }, 5500);
   const songs = search?.result?.songs;
   if (!Array.isArray(songs) || songs.length === 0) return null;
 
@@ -399,18 +521,34 @@ async function fetchNeteaseLyrics(target) {
 
   for (const item of scored.slice(0, 2)) {
     if (item.score < -10) break;
-    const lyricData = await fetchJson(`https://music.163.com/api/song/lyric?id=${item.cand.id}&lv=1&tv=1`, { headers }, 6000);
-    const lrc = lyricData?.lrc?.lyric;
-    if (!lrc) continue;
-    const primary = parseLrc(lrc);
-    if (primary.length === 0) continue;
+    const lyricData = await fetchJson(
+      `https://music.163.com/api/song/lyric?id=${item.cand.id}&lv=1&tv=1&yv=1`,
+      { headers },
+      5500,
+    );
+    const yrcLines = lyricData?.yrc?.lyric ? parseYrc(lyricData.yrc.lyric) : [];
+    const lrcRaw = lyricData?.lrc?.lyric || '';
+    const primary = lrcRaw ? parseLrc(lrcRaw) : [];
     const trans = lyricData?.tlyric?.lyric ? parseLrc(lyricData.tlyric.lyric) : [];
-    return {
-      source: 'netease',
-      matchedTitle: item.cand.title,
-      matchedDurationMs: item.cand.durationMs,
-      lines: mergeTranslation(primary, trans),
-    };
+
+    if (yrcLines.length > 0 || primary.length > 0) {
+      let mergedLines;
+      if (yrcLines.length > 0) {
+        mergedLines = mergeTranslation(
+          yrcLines.map(y => ({ timeMs: y.timeMs, text: y.text.trim(), w: y.w })),
+          trans,
+        );
+      } else {
+        mergedLines = mergeTranslation(primary, trans);
+      }
+      return {
+        source: yrcLines.length > 0 ? 'netease-yrc' : 'netease',
+        matchedTitle: item.cand.title,
+        matchedDurationMs: item.cand.durationMs,
+        yrcLines,
+        lines: mergedLines,
+      };
+    }
   }
   return null;
 }
@@ -459,7 +597,7 @@ export class LyricsResolver {
 
     const memHit = this.memory.get(key);
     if (memHit) {
-      const isFallback = memHit.source !== 'qq-music' && memHit.source !== 'local-lrc';
+      const isFallback = !String(memHit.source || '').startsWith('qq') && memHit.source !== 'local-lrc';
       if (!isFallback || (now - (memHit.cachedAt || 0) < FALLBACK_TTL_MS)) {
         return memHit;
       }
@@ -472,25 +610,64 @@ export class LyricsResolver {
       return local;
     }
 
-    // 2. Disk cache (strictly v2 schema; non-QQ fallbacks expire after 1h so QQ Music recovers automatically)
+    // 2. Disk cache (v3 schema with word-level `w` timestamps)
     const cp = this.#cachePath(key);
     if (existsSync(cp)) {
       try {
         const cached = JSON.parse(readFileSync(cp, 'utf8'));
-        const isV2 = cached.v === CACHE_VERSION;
-        const isFallback = cached.source !== 'qq-music' && cached.source !== 'local-lrc';
+        const isV3 = cached.v === CACHE_VERSION;
+        const isFallback = !String(cached.source || '').startsWith('qq') && cached.source !== 'local-lrc';
         const fresh = !isFallback || (now - Number(cached.cachedAt || 0) < FALLBACK_TTL_MS);
-        if (isV2 && fresh && Array.isArray(cached.lines) && cached.lines.length > 0) {
+        if (isV3 && fresh && Array.isArray(cached.lines) && cached.lines.length > 0) {
           this.memory.set(key, cached);
           return cached;
         }
       } catch {}
     }
 
-    // 3. Multi-source scored lookup: QQ Music (with retry) -> LRCLIB -> NetEase
-    let result = await fetchQQDirectLyrics(target);
-    if (!result) result = await fetchLrclibLyrics(target);
-    if (!result) result = await fetchNeteaseLyrics(target);
+    // 3. Parallel fetch: QQ Music exact line timeline + NetEase YRC word-level cadence!
+    const [qqRes, neRes] = await Promise.all([
+      fetchQQDirectLyrics(target),
+      fetchNeteaseBundle(target),
+    ]);
+
+    let result = null;
+    if (qqRes) {
+      if (neRes?.yrcLines?.length > 0) {
+        const aligned = alignYrcWordsToLyrics(qqRes.lines, neRes.yrcLines);
+        result = {
+          ...qqRes,
+          source: aligned.alignedCount >= 3 ? 'qq+yrc' : 'qq-music',
+          wordLinesCount: aligned.alignedCount,
+          lines: aligned.lines,
+        };
+      } else {
+        result = qqRes;
+      }
+    } else {
+      const lrcRes = await fetchLrclibLyrics(target);
+      if (lrcRes) {
+        if (neRes?.yrcLines?.length > 0) {
+          const aligned = alignYrcWordsToLyrics(lrcRes.lines, neRes.yrcLines);
+          result = {
+            ...lrcRes,
+            source: aligned.alignedCount >= 3 ? 'lrclib+yrc' : 'lrclib',
+            wordLinesCount: aligned.alignedCount,
+            lines: aligned.lines,
+          };
+        } else {
+          result = lrcRes;
+        }
+      } else if (neRes) {
+        result = {
+          source: neRes.source,
+          matchedTitle: neRes.matchedTitle,
+          matchedDurationMs: neRes.matchedDurationMs,
+          wordLinesCount: neRes.yrcLines?.length || 0,
+          lines: neRes.lines,
+        };
+      }
+    }
 
     const finalResult = result
       ? { ...result, v: CACHE_VERSION, cachedAt: now }
