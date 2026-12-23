@@ -1495,14 +1495,40 @@ export class LyricsHudStore {
     const title = String(st.title || '')
     const artist = String(st.artist || '')
     const status = (st.status as PlayStatus) || 'stopped'
-    const positionMs = Number(st.positionMs || 0)
+    const rawPosMs = Number(st.positionMs || 0)
     const durationMs = Number(st.durationMs || 0)
 
     if (!hasSession || !title) {
       this.setTrackDisplay('电脑未播放音乐', '请在电脑打开 QQ 音乐（设置勾选 SMTC）', 'stopped', 0, 0, [])
       return
     }
-    this.setTrackDisplay(title, artist, status, positionMs, durationMs, replaceLines)
+
+    // Small lead compensation (~180ms) for LAN WSS + iPhone -> RayNeo BLE delivery while actively playing
+    const compensatedPosMs = status === 'playing'
+      ? (durationMs > 0 ? Math.min(durationMs, rawPosMs + 180) : rawPosMs + 180)
+      : rawPosMs
+
+    const sameTrack = this.trackTitle.get() === title && this.trackArtist.get() === artist
+    const samePlaying = sameTrack && this.playStatus.get() === 'playing' && status === 'playing'
+
+    if (samePlaying && replaceLines === undefined) {
+      this.durationMs = Math.max(0, durationMs)
+      const localPos = this.computeCurrentPositionMs()
+      const drift = compensatedPosMs - localPos
+      if (Math.abs(drift) < 120) {
+        // Within 120ms: keep butter-smooth local clock untouched
+        return
+      }
+      if (Math.abs(drift) < 420) {
+        // Soft PLL nudge: converge gently without backward line flicker
+        this.basePositionMs = Math.max(0, this.basePositionMs + Math.round(drift * 0.35))
+        this.refreshDisplayedLyric(false)
+        return
+      }
+      // Large jump (seek / pause recovery): snap immediately
+    }
+
+    this.setTrackDisplay(title, artist, status, compensatedPosMs, durationMs, replaceLines)
   }
 
   // === Timeline Ticker & Display Sync ===

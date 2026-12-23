@@ -75,6 +75,7 @@ $script:cachedTitle = ''
 $script:cachedArtist = ''
 $script:cachedAlbum = ''
 $script:cachedDurMs = [int64]-1
+$script:lastRawPosMs = [int64]-1
 $script:lastMediaFetchMs = [int64]0
 
 function Select-BestSession($manager) {
@@ -130,6 +131,32 @@ function Read-SessionSnapshot($manager, [bool]$forceMedia = $false) {
   }
 
   $appId = [string]$s.SourceAppUserModelId
+  $preTl = $s.GetTimelineProperties()
+  $preDurMs = if ($null -ne $preTl) { [int64][Math]::Max(0, [Math]::Round($preTl.EndTime.TotalMilliseconds)) } else { [int64]0 }
+  $preRawPosMs = if ($null -ne $preTl) { [int64][Math]::Max(0, [Math]::Round($preTl.Position.TotalMilliseconds)) } else { [int64]0 }
+  $posRestarted = ($script:lastRawPosMs -gt 5000 -and $preRawPosMs -lt 2500)
+
+  $needMedia = $forceMedia -or
+    ($appId -ne $script:cachedAppId) -or
+    ($preDurMs -ne $script:cachedDurMs) -or
+    $posRestarted -or
+    ([string]::IsNullOrEmpty($script:cachedTitle)) -or
+    (($nowMs - $script:lastMediaFetchMs) -ge 1000)
+
+  # Fetch media properties BEFORE reading final timeline & UtcNow so positionMs is never stale by TryGetMediaPropertiesAsync latency!
+  if ($needMedia) {
+    $media = Await-WinRT ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]) 1200
+    $script:cachedAppId = $appId
+    $script:cachedDurMs = $preDurMs
+    if ($null -ne $media) {
+      $script:cachedTitle = if ($null -ne $media.Title) { [string]$media.Title } else { '' }
+      $script:cachedArtist = if ($null -ne $media.Artist) { [string]$media.Artist } else { '' }
+      $script:cachedAlbum = if ($null -ne $media.AlbumTitle) { [string]$media.AlbumTitle } else { '' }
+    }
+    $script:lastMediaFetchMs = [int64][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  }
+
+  $nowMs = [int64][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   $pb = $s.GetPlaybackInfo()
   $tl = $s.GetTimelineProperties()
 
@@ -145,8 +172,11 @@ function Read-SessionSnapshot($manager, [bool]$forceMedia = $false) {
   $lastUpdatedMs = [int64]0
 
   if ($null -ne $tl) {
-    $posMs = [int64][Math]::Max(0, [Math]::Round($tl.Position.TotalMilliseconds))
+    $rawPosMs = [int64][Math]::Max(0, [Math]::Round($tl.Position.TotalMilliseconds))
+    $script:lastRawPosMs = $rawPosMs
+    $posMs = $rawPosMs
     $durMs = [int64][Math]::Max(0, [Math]::Round($tl.EndTime.TotalMilliseconds))
+    $script:cachedDurMs = $durMs
     try {
       if ($tl.LastUpdatedTime.Year -gt 1970) {
         $lastUpdatedMs = [int64]$tl.LastUpdatedTime.ToUnixTimeMilliseconds()
@@ -159,24 +189,6 @@ function Read-SessionSnapshot($manager, [bool]$forceMedia = $false) {
       }
     } catch {}
     if ($durMs -gt 0 -and $posMs -gt $durMs) { $posMs = $durMs }
-  }
-
-  $needMedia = $forceMedia -or
-    ($appId -ne $script:cachedAppId) -or
-    ($durMs -ne $script:cachedDurMs) -or
-    ([string]::IsNullOrEmpty($script:cachedTitle)) -or
-    (($nowMs - $script:lastMediaFetchMs) -ge 1000)
-
-  if ($needMedia) {
-    $media = Await-WinRT ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]) 1200
-    $script:lastMediaFetchMs = $nowMs
-    $script:cachedAppId = $appId
-    $script:cachedDurMs = $durMs
-    if ($null -ne $media) {
-      $script:cachedTitle = if ($null -ne $media.Title) { [string]$media.Title } else { '' }
-      $script:cachedArtist = if ($null -ne $media.Artist) { [string]$media.Artist } else { '' }
-      $script:cachedAlbum = if ($null -ne $media.AlbumTitle) { [string]$media.AlbumTitle } else { '' }
-    }
   }
 
   return @{

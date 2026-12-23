@@ -254,6 +254,57 @@ function startMonitorLoop() {
 }
 
 let lastBroadcastAt = 0;
+let lyricsResolveSeq = 0;
+let lastResolvedTrackKey = '';
+let lastResolvedDurationMs = 0;
+
+function livePlaybackState(st = currentState) {
+  if (!st || !st.hasSession) return st;
+  let pos = Number(st.positionMs || 0);
+  const dur = Number(st.durationMs || 0);
+  const now = Date.now();
+  if (st.status === 'playing' && st.sampledAtMs > 0) {
+    const elapsed = Math.max(0, Math.min(5000, now - Number(st.sampledAtMs)));
+    pos += elapsed;
+    if (dur > 0 && pos > dur) pos = dur;
+  }
+  return { ...st, positionMs: Math.round(pos), sampledAtMs: now };
+}
+
+async function resolveAndBroadcastLyrics(trackKey, delayMs = 0) {
+  const seq = ++lyricsResolveSeq;
+  if (delayMs > 0) {
+    await new Promise(r => setTimeout(r, delayMs));
+  }
+  if (seq !== lyricsResolveSeq || currentTrackKey !== trackKey) return;
+
+  const snap = { ...currentState };
+  const resolved = await lyricsResolver.resolve({
+    title: snap.title,
+    artist: snap.artist,
+    album: snap.album,
+    durationMs: snap.durationMs,
+  });
+  if (seq !== lyricsResolveSeq || currentTrackKey !== trackKey) return;
+
+  lastResolvedTrackKey = trackKey;
+  lastResolvedDurationMs = snap.durationMs;
+  currentLyrics = { trackKey, source: resolved.source, lines: resolved.lines };
+  console.log(
+    `[Lyrics] source=${resolved.source} lines=${resolved.lines.length} dur=${Math.round(snap.durationMs / 1000)}s matched="${resolved.matchedTitle || snap.title}"`,
+  );
+  // Send fresh compensated playback position alongside lyrics so glasses start on the exact beat
+  broadcast({ type: 'playback', state: livePlaybackState(currentState) });
+  broadcast({
+    type: 'lyrics',
+    trackKey,
+    title: snap.title,
+    artist: snap.artist,
+    source: resolved.source,
+    lines: resolved.lines,
+  });
+  lastBroadcastAt = Date.now();
+}
 
 async function handleSmtcMessage(msg) {
   if (msg.type === 'ready') {
@@ -286,40 +337,38 @@ async function handleSmtcMessage(msg) {
   const expectedPrevPos = prev.status === 'playing'
     ? prev.positionMs + Math.max(0, currentState.sampledAtMs - prev.sampledAtMs)
     : prev.positionMs;
-  const positionJumped = Math.abs(currentState.positionMs - expectedPrevPos) > 1200;
-  const periodicSync = Date.now() - lastBroadcastAt >= 1200;
+  const positionJumped = Math.abs(currentState.positionMs - expectedPrevPos) > 750;
+  const periodicSync = Date.now() - lastBroadcastAt >= 2500;
 
   if (trackChanged) {
     currentTrackKey = trackKey;
+    lastResolvedTrackKey = '';
+    lastResolvedDurationMs = 0;
     currentLyrics = { trackKey, source: 'loading', lines: [] };
-    broadcast({ type: 'playback', state: currentState, lyricsLoading: true });
+    broadcast({ type: 'playback', state: livePlaybackState(currentState), lyricsLoading: true });
     lastBroadcastAt = Date.now();
     if (trackKey) {
-      console.log(`[Track] ${currentState.title} - ${currentState.artist} (${currentState.appId})`);
-      const resolved = await lyricsResolver.resolve({
-        title: currentState.title,
-        artist: currentState.artist,
-        album: currentState.album,
-        durationMs: currentState.durationMs,
-      });
-      if (currentTrackKey === trackKey) {
-        currentLyrics = { trackKey, source: resolved.source, lines: resolved.lines };
-        console.log(`[Lyrics] source=${resolved.source} lines=${resolved.lines.length}`);
-        broadcast({
-          type: 'lyrics',
-          trackKey,
-          title: currentState.title,
-          artist: currentState.artist,
-          source: resolved.source,
-          lines: resolved.lines,
-        });
-      }
+      console.log(`[Track] ${currentState.title} - ${currentState.artist} [${currentState.album || '-'}] dur=${Math.round(currentState.durationMs / 1000)}s (${currentState.appId})`);
+      // If duration is missing or looks carried over from the previous song right on track switch, wait 420ms for SMTC EndTime to settle
+      const durLooksStale = currentState.durationMs <= 10_000 || (prev.durationMs > 10_000 && currentState.durationMs === prev.durationMs);
+      void resolveAndBroadcastLyrics(trackKey, durLooksStale ? 420 : 0);
     }
     return;
   }
 
+  // If SMTC EndTime updated late (>6s difference from what we resolved with), re-resolve with the real track duration!
+  if (
+    trackKey &&
+    lastResolvedTrackKey === trackKey &&
+    currentState.durationMs > 10_000 &&
+    Math.abs(currentState.durationMs - lastResolvedDurationMs) > 6000
+  ) {
+    console.log(`[Track] Duration settled ${Math.round(lastResolvedDurationMs / 1000)}s -> ${Math.round(currentState.durationMs / 1000)}s, re-matching lyrics`);
+    void resolveAndBroadcastLyrics(trackKey, 0);
+  }
+
   if (statusChanged || positionJumped || periodicSync) {
-    broadcast({ type: 'playback', state: currentState });
+    broadcast({ type: 'playback', state: livePlaybackState(currentState) });
     lastBroadcastAt = Date.now();
   }
 }
@@ -366,7 +415,7 @@ async function handleClientMessage(ws, raw) {
         host: hostIp,
         qqLoggedIn: qqClient.getStatus().loggedIn,
         qqUin: qqClient.getStatus().uin,
-        state: currentState,
+        state: livePlaybackState(currentState),
         lyrics: currentLyrics,
         monitor: currentMonitor,
       });
@@ -446,7 +495,7 @@ wss.on('connection', async ws => {
     host: hostIp,
     qqLoggedIn: qqClient.getStatus().loggedIn,
     qqUin: qqClient.getStatus().uin,
-    state: currentState,
+    state: livePlaybackState(currentState),
     lyrics: currentLyrics,
     monitor: currentMonitor,
   });
