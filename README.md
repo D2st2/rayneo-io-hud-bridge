@@ -13,9 +13,10 @@
 
 直接从右侧 **[Releases](https://github.com/D2st2/rayneo-io-hud-bridge/releases)** 下载对应版本的两个文件（无需在电脑上安装 Node.js 或 Flutter）：
 
-1. **电脑端**：下载并解压 `RayNeo-HUD-Portable-v0.4.1.zip`（内置独立 `node.exe` 运行时与 VC++ 依赖库），双击 `rayneo_hud_desktop.exe` 运行。首次启动允许防火墙的局域网访问即可。
+1. **电脑端**：下载并解压 `RayNeo-HUD-Portable-v0.4.2.zip`（内置独立 `node.exe` 运行时与 VC++ 依赖库），双击 `rayneo_hud_desktop.exe` 运行。首次启动允许防火墙的局域网访问即可。
 2. **手机 / 眼镜端**：将包内附带（或 Release 中单独提供）的 `lyrics-hud.rpk` 传到手机，在 **RayNeo Park App → 开发者工具（DevTool）→ 导入 RPK** 安装并打开。
-3. **局域网扫码配对**：确保手机和电脑处于同一 Wi-Fi / 热点，在手机端切到 **「连电脑」**，扫描电脑端主界面显示的配对二维码即可自动连接（连一次自动记住，后续打开自动重连）。
+3. **局域网扫码配对**：确保手机和电脑处于同一 Wi-Fi / 热点，在手机端切到 **「连电脑」**，扫描电脑端主界面显示的配对二维码即可自动连接（连一次自动记住，后续打开自动重连）。切换 Wi-Fi 后电脑端会在 **3 秒内自动热更新证书与二维码**；多网卡电脑也可直接点击二维码上方的网卡标签一键切换。
+   > **随身 Wi-Fi 排障提示**：若手机和电脑连在同一随身 Wi-Fi 却扫码超时，请登录随身 Wi-Fi 管理后台关闭 **「AP 隔离 / 客户端隔离」**，并确保手机代理软件未劫持局域网段。
 4. **QQ 音乐设置**：打开电脑版 QQ 音乐播放歌曲（若未识别，请在 QQ 音乐设置中确认已开启系统媒体控制 / SMTC 支持）。
 5. **可选（开启 Antigravity 真实 5h / 周剩余百分比）**：在电脑 PowerShell 安装官方 `agy` CLI（`irm https://antigravity.google/cli/install.ps1 | iex`）并登录一次，桥接服务会自动每 60 秒调用官方 `agy usage --json` 同步真实额度。
 

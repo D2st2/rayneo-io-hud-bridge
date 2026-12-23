@@ -127,6 +127,26 @@ class BridgeManager {
     } catch (_) {}
   }
 
+  Future<void> selectLanIp(String ip) async {
+    try {
+      await http
+          .post(
+            Uri.parse('$baseUrl/api/select-ip'),
+            headers: const {'content-type': 'application/json'},
+            body: jsonEncode({'ip': ip}),
+          )
+          .timeout(const Duration(milliseconds: 2500));
+    } catch (_) {}
+  }
+
+  Future<void> refreshNetwork() async {
+    try {
+      await http
+          .post(Uri.parse('$baseUrl/api/refresh-network'))
+          .timeout(const Duration(milliseconds: 2500));
+    } catch (_) {}
+  }
+
   Future<void> stopIfOwned() async {
     final p = _ownedProcess;
     _ownedProcess = null;

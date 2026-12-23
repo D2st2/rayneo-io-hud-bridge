@@ -779,9 +779,43 @@ class _DashboardHomeState extends State<DashboardHome>
       ),
       children: [
         const Text(
-          '手机 rApp 切到「连电脑」→ 点「扫码连电脑」，连一次自动记住重连：',
+          '手机 rApp 切到「连电脑」→ 点「扫码连电脑」（切 Wi-Fi 后 3 秒内自动换码）：',
           style: TextStyle(fontSize: 12.5, color: _sub),
         ),
+        if (_status.availableIps.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: _status.availableIps.map((nic) {
+              return InkWell(
+                onTap: () async {
+                  await _bridge.selectLanIp(nic.address);
+                  await _refreshOnce();
+                },
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: nic.selected ? _accentSoft : _row,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: nic.selected ? _accent : _border,
+                    ),
+                  ),
+                  child: Text(
+                    '${nic.name} · ${nic.address}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: nic.selected ? FontWeight.w700 : FontWeight.w500,
+                      color: nic.selected ? _accent : _sub,
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
         const SizedBox(height: 12),
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -821,27 +855,58 @@ class _DashboardHomeState extends State<DashboardHome>
                     ),
                   ),
                   const SizedBox(height: 10),
-                  InkWell(
-                    onTap: _copyPairing,
-                    borderRadius: BorderRadius.circular(10),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 9,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _accent,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      InkWell(
+                        onTap: _copyPairing,
                         borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Text(
-                        '复制配对文本',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF042017),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _accent,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Text(
+                            '复制配对文本',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF042017),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                      InkWell(
+                        onTap: () async {
+                          await _bridge.refreshNetwork();
+                          await _refreshOnce();
+                        },
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _row,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: _border),
+                          ),
+                          child: const Text(
+                            '刷新网络',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: _text,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   if (_copiedHint.isNotEmpty) ...[
                     const SizedBox(height: 6),
@@ -853,8 +918,8 @@ class _DashboardHomeState extends State<DashboardHome>
                   const SizedBox(height: 10),
                   Text(
                     _bridge.isOwnedByApp
-                        ? '后端桥接由本程序自动托管（退出即停）'
-                        : '已接入当前运行中的桥接服务',
+                        ? '多网卡可点击上方标签瞬切，换 Wi-Fi 自动刷新证书与二维码'
+                        : '已接入运行中的桥接服务（支持多网卡瞬切与 Wi-Fi 热更新）',
                     style: const TextStyle(fontSize: 11.5, color: _dim),
                   ),
                 ],

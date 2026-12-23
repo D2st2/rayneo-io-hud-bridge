@@ -16,29 +16,103 @@ const WSS_PORT = Number(process.env.WSS_PORT || 17920);
 const DASHBOARD_PORT = Number(process.env.DASHBOARD_PORT || 17921);
 const CHUNK_BYTES = 192 * 1024;
 
-function pickLanIp() {
-  const explicit = process.env.HOST_IP;
-  if (explicit) return explicit;
-  const ips = detectLanIps();
-  return ips[0]?.address || '127.0.0.1';
+const CERT_CACHE_FILE = join(__dirname, 'cache', 'tls-cert.json');
+
+let preferredIp = process.env.HOST_IP ? String(process.env.HOST_IP).trim() : '';
+let hostIp = '127.0.0.1';
+let wssUrl = `wss://127.0.0.1:${WSS_PORT}/ws`;
+let fingerprint = '';
+let pairingPayload = '';
+let qrDataUrl = '';
+let certIps = [];
+let availableIps = [];
+let httpsServer = null;
+let netSyncInflight = null;
+
+function listUsableLanIps() {
+  const all = detectLanIps();
+  const physical = all.filter(x => !x.isVirtual && !x.isLinkLocal);
+  if (physical.length > 0) return physical;
+  const nonLinkLocal = all.filter(x => !x.isLinkLocal);
+  return nonLinkLocal.length > 0 ? nonLinkLocal : all;
 }
 
-const hostIp = pickLanIp();
-const wssUrl = `wss://${hostIp}:${WSS_PORT}/ws`;
+function buildPairingPayload(ip, fp) {
+  return JSON.stringify({
+    v: 1,
+    type: 'rayneo-lyrics-bridge',
+    url: `wss://${ip}:${WSS_PORT}/ws`,
+    fp,
+    host: ip,
+  });
+}
+
+async function syncNetworkState(reason = 'poll') {
+  if (netSyncInflight) return netSyncInflight;
+  netSyncInflight = (async () => {
+    const usable = listUsableLanIps();
+    const addresses = usable.map(x => x.address);
+
+    let nextIp = '127.0.0.1';
+    if (process.env.HOST_IP) {
+      nextIp = String(process.env.HOST_IP).trim();
+    } else if (preferredIp && addresses.includes(preferredIp)) {
+      nextIp = preferredIp;
+    } else if (hostIp && hostIp !== '127.0.0.1' && addresses.includes(hostIp)) {
+      nextIp = hostIp;
+    } else if (addresses.length > 0) {
+      nextIp = addresses[0];
+    }
+
+    const sanTargets = Array.from(new Set([...addresses, nextIp])).filter(Boolean);
+    const certMissingIp = sanTargets.some(ip => !certIps.includes(ip));
+    const ipChanged = nextIp !== hostIp;
+
+    availableIps = usable.map(x => ({
+      name: x.name,
+      address: x.address,
+      selected: x.address === nextIp,
+    }));
+
+    if (certMissingIp || !fingerprint) {
+      const nextCert = await loadOrCreateCert(CERT_CACHE_FILE, sanTargets);
+      fingerprint = nextCert.fingerprint;
+      certIps = nextCert.ips;
+      if (httpsServer) {
+        try {
+          httpsServer.setSecureContext({ key: nextCert.key, cert: nextCert.cert });
+        } catch (err) {
+          console.error('[Net] 热替换 TLS 证书失败:', err?.message || err);
+        }
+      }
+      hostIp = nextIp;
+      wssUrl = `wss://${hostIp}:${WSS_PORT}/ws`;
+      pairingPayload = buildPairingPayload(hostIp, fingerprint);
+      qrDataUrl = await QRCode.toDataURL(pairingPayload, { width: 240, margin: 2 });
+      console.log(`[Net] 网卡/证书已更新 (${reason}): ${hostIp} | SAN=[${certIps.join(', ')}]`);
+      return { key: nextCert.key, cert: nextCert.cert };
+    }
+
+    if (ipChanged || !pairingPayload || !qrDataUrl) {
+      hostIp = nextIp;
+      wssUrl = `wss://${hostIp}:${WSS_PORT}/ws`;
+      pairingPayload = buildPairingPayload(hostIp, fingerprint);
+      qrDataUrl = await QRCode.toDataURL(pairingPayload, { width: 240, margin: 2 });
+      console.log(`[Net] 配对网卡已切换 (${reason}): ${hostIp}`);
+    }
+    return null;
+  })().finally(() => {
+    netSyncInflight = null;
+  });
+  return netSyncInflight;
+}
 
 const qqClient = new QQMusicClient(join(__dirname, 'cache', 'qq-session.json'));
 const lyricsResolver = new LyricsResolver(join(__dirname, 'cache', 'lyrics'), join(__dirname, 'music'), qqClient);
 const library = new LocalLibrary(join(__dirname, 'music'), lyricsResolver);
 const monitor = new UsageMonitor();
 
-const { key, cert, fingerprint } = await loadOrCreateCert(join(__dirname, 'cache', 'tls-cert.json'), hostIp);
-const pairingPayload = JSON.stringify({
-  v: 1,
-  type: 'rayneo-lyrics-bridge',
-  url: wssUrl,
-  fp: fingerprint,
-  host: hostIp,
-});
+const initialCert = await syncNetworkState('startup');
 
 const clients = new Set();
 let smtcProc = null;
@@ -355,10 +429,10 @@ async function handleClientMessage(ws, raw) {
   }
 }
 
-// 1. WSS Server for RayNeo iO rApp (pinned EC P-256 TLS)
-const httpsServer = createHttpsServer({ key, cert }, (_req, res) => {
+// 1. WSS Server for RayNeo iO rApp (pinned EC P-256 TLS, hot-reloads SAN on Wi-Fi switch!)
+httpsServer = createHttpsServer({ key: initialCert.key, cert: initialCert.cert }, (_req, res) => {
   res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify({ ok: true, service: 'rayneo-hud-monitor-bridge', ws: wssUrl }));
+  res.end(JSON.stringify({ ok: true, service: 'rayneo-hud-monitor-bridge', ws: wssUrl, hostIp, certIps }));
 });
 
 const wss = new WebSocketServer({ server: httpsServer, path: '/ws', maxPayload: 2 * 1024 * 1024 });
@@ -385,7 +459,6 @@ wss.on('connection', async ws => {
 });
 
 // 2. Local PC Control & Monitor Dashboard (127.0.0.1 only)
-const qrDataUrl = await QRCode.toDataURL(pairingPayload, { width: 240, margin: 2 });
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -490,20 +563,31 @@ function dashboardHtml() {
 
   <div class="card">
     <h2>扫码配对雷鸟 iO / iPhone</h2>
-    <div class="sub">手机 rApp 切到「连电脑」→ 点<b>扫码连电脑</b>，连一次自动记住重连：</div>
-    <img class="qr" src="${qrDataUrl}" alt="Pairing QR" />
+    <div class="sub">手机 rApp 切到「连电脑」→ 点<b>扫码连电脑</b>（切 Wi-Fi 后 3 秒内自动换码）：</div>
+    <div class="row" id="nicRow"></div>
+    <img class="qr" id="qrImg" src="${qrDataUrl}" alt="Pairing QR" />
     <code id="pairText">${pairingPayload}</code>
     <div class="row">
       <button class="primary" onclick="copyPair()">复制配对文本</button>
+      <button onclick="refreshNet()">刷新网络</button>
       <span class="sub" id="copyHint"></span>
     </div>
   </div>
 </div>
 
 <script>
+let lastPairPayload = '';
 function copyPair() {
   navigator.clipboard.writeText(document.getElementById('pairText').textContent);
   document.getElementById('copyHint').textContent = '已复制';
+}
+async function selectIp(ip) {
+  await fetch('/api/select-ip', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({ip}) });
+  refreshStatus();
+}
+async function refreshNet() {
+  await fetch('/api/refresh-network', { method:'POST' });
+  refreshStatus();
 }
 async function ctrl(action) {
   await fetch('/api/control', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({action}) });
@@ -530,6 +614,19 @@ async function refreshStatus() {
   try {
     const r = await (await fetch('/api/status')).json();
     document.getElementById('connBadge').textContent = '已连眼镜/手机: ' + r.clients + ' · SMTC: ' + (r.smtcReady ? '就绪' : '启动中');
+
+    // Dynamic QR & Multi-NIC chips
+    if (r.pairingPayload && r.pairingPayload !== lastPairPayload) {
+      lastPairPayload = r.pairingPayload;
+      document.getElementById('pairText').textContent = r.pairingPayload;
+      const qrRes = await (await fetch('/api/qr')).json();
+      if (qrRes.qrDataUrl) document.getElementById('qrImg').src = qrRes.qrDataUrl;
+    }
+    if (Array.isArray(r.availableIps)) {
+      document.getElementById('nicRow').innerHTML = r.availableIps.map(n =>
+        '<button class="' + (n.selected ? 'primary' : '') + '" onclick="selectIp(\\'' + esc(n.address) + '\\')">' + esc(n.name) + ' · ' + esc(n.address) + '</button>'
+      ).join('');
+    }
 
     // Lyrics
     const s = r.state;
@@ -634,15 +731,34 @@ const dashboardServer = createHttpServer(async (req, res) => {
     return send(200, {
       clients: clients.size,
       smtcReady,
+      hostIp,
       wssUrl,
       fingerprint,
       pairingPayload,
+      availableIps,
+      certIps,
       state: currentState,
       lyrics: currentLyrics,
       monitor: currentMonitor,
       qq: qqClient.getStatus(),
       localTracksCount: library.listPublic().length,
     });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/qr') {
+    return send(200, { qrDataUrl, pairingPayload, hostIp, wssUrl, availableIps });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/select-ip') {
+    const body = await readBody(req);
+    const ip = String(body.ip || '').trim();
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+      preferredIp = ip;
+      await syncNetworkState('user-select');
+    }
+    return send(200, { ok: true, hostIp, wssUrl, pairingPayload, availableIps });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/refresh-network') {
+    await syncNetworkState('manual-refresh');
+    return send(200, { ok: true, hostIp, wssUrl, pairingPayload, availableIps });
   }
   if (req.method === 'POST' && url.pathname === '/api/control') {
     const body = await readBody(req);
@@ -677,3 +793,4 @@ dashboardServer.listen(DASHBOARD_PORT, '127.0.0.1', () => {
 startSmtcWorker();
 startSmtcWatchdog();
 startMonitorLoop();
+setInterval(() => { void syncNetworkState('poll'); }, 3000);

@@ -245,11 +245,31 @@ class AntigravityMonitor {
   }
 }
 
+class LanInterfaceItem {
+  final String name;
+  final String address;
+  final bool selected;
+
+  const LanInterfaceItem({
+    required this.name,
+    required this.address,
+    this.selected = false,
+  });
+
+  factory LanInterfaceItem.fromJson(Map<String, dynamic> j) => LanInterfaceItem(
+        name: (j['name'] ?? '').toString(),
+        address: (j['address'] ?? '').toString(),
+        selected: j['selected'] == true,
+      );
+}
+
 class BridgeStatus {
   final int clients;
   final bool smtcReady;
+  final String hostIp;
   final String wssUrl;
   final String pairingPayload;
+  final List<LanInterfaceItem> availableIps;
   final PlaybackState playback;
   final String lyricsSource;
   final List<LyricLine> lyrics;
@@ -260,8 +280,10 @@ class BridgeStatus {
   const BridgeStatus({
     this.clients = 0,
     this.smtcReady = false,
+    this.hostIp = '',
     this.wssUrl = '',
     this.pairingPayload = '',
+    this.availableIps = const [],
     this.playback = const PlaybackState(),
     this.lyricsSource = 'none',
     this.lyrics = const [],
@@ -273,13 +295,19 @@ class BridgeStatus {
   factory BridgeStatus.fromJson(Map<String, dynamic> j) {
     final lrc = j['lyrics'] as Map<String, dynamic>?;
     final rawLines = (lrc?['lines'] as List?) ?? const [];
+    final rawIps = (j['availableIps'] as List?) ?? const [];
     final mon = j['monitor'] as Map<String, dynamic>?;
     final hud = mon?['hud'] as Map<String, dynamic>?;
     return BridgeStatus(
       clients: (j['clients'] as num?)?.toInt() ?? 0,
       smtcReady: j['smtcReady'] == true,
+      hostIp: (j['hostIp'] ?? '').toString(),
       wssUrl: (j['wssUrl'] ?? '').toString(),
       pairingPayload: (j['pairingPayload'] ?? '').toString(),
+      availableIps: rawIps
+          .whereType<Map<String, dynamic>>()
+          .map(LanInterfaceItem.fromJson)
+          .toList(),
       playback: PlaybackState.fromJson(j['state'] as Map<String, dynamic>?),
       lyricsSource: (lrc?['source'] ?? 'none').toString(),
       lyrics: rawLines
