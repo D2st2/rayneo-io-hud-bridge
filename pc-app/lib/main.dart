@@ -709,10 +709,10 @@ class _DashboardHomeState extends State<DashboardHome>
                     final p = karaoke.progress.clamp(0.0, 1.0);
                     return LinearGradient(
                       colors: const [
-                        Color(0xFF00E59B),
-                        Color(0xFF00E59B),
-                        Color(0xFFD0DED9),
-                        Color(0xFFD0DED9),
+                        Color(0xFF00F0A8),
+                        Color(0xFF00F0A8),
+                        Color(0xFF5D706A),
+                        Color(0xFF5D706A),
                       ],
                       stops: [
                         0.0,

@@ -20,25 +20,25 @@ const HUD_COLORS = {
   bg: 0x000000, // Pure black = optical see-through transparent in waveguide glasses
   title: 0x9fb8b0,
   badgeBg: 0x102a22,
-  badgeText: 0x02e5a0,
-  trackBg: 0x1a2622,
-  trackFill: 0x02e5a0,
-  weekTrackFill: 0x52d6b8,
-  ag5hFill: 0x8f7cff,
-  ag7dFill: 0xc292ff,
-  prevText: 0x5c736b,
-  karaokeSung: 0x02e5a0, // QQ Music signature emerald highlight
-  next2Text: 0x76948a,
-  divider: 0x182b24,
-  waveCore: 0x02e5a0,
-  waveMid: 0x46e5c8,
-  waveEdge: 0x8f7cff,
-  waveIdle: 0x253d35,
+  badgeText: 0xe6fff5,
+  trackBg: 0x1e2824,
+  trackFill: 0xffffff,
+  weekTrackFill: 0xa8c2b8,
+  ag5hFill: 0xd8d0ff,
+  ag7dFill: 0x9c92c8,
+  prevText: 0x3a4843, // 26% luma dim context
+  karaokeSung: 0xffffff, // 100% MAX luma (Y=255) for unmistakable waveguide highlight!
+  next2Text: 0x3a4843, // 26% luma dim context
+  divider: 0x22302b,
+  waveCore: 0xffffff, // 100% luma peak bars
+  waveMid: 0xa2b6ae, // 69% luma mid bars
+  waveEdge: 0x4e5f59, // 35% luma edge ripples
+  waveIdle: 0x2e3b36, // 22% luma resting dots
 }
 
-const WAVE_BAR_COUNT = 28
-const WAVE_BAR_W = 3
-const WAVE_BAR_STEP = 8 // 3px bar + 5px gap => 28*8 - 5 = 219px centered span
+const WAVE_BAR_COUNT = 26
+const WAVE_BAR_W = 4
+const WAVE_BAR_STEP = 9 // 4px bar + 5px gap => 26*9 - 5 = 229px centered span
 
 function RhythmWaveBar(): UI {
   return Custom({
@@ -66,10 +66,10 @@ function RhythmWaveBar(): UI {
           const w1 = Math.sin(phase * 1.15 + i * 0.56)
           const w2 = Math.cos(phase * 1.85 - i * 0.82)
           const w3 = Math.sin(phase * 0.65 + dist * 4.2)
-          const raw = 0.24 + 0.76 * Math.max(0, 0.52 + 0.24 * w1 + 0.16 * w2 + 0.12 * w3)
-          const scaled = env * raw * (0.58 + 0.42 * energy)
+          const raw = 0.22 + 0.78 * Math.max(0, 0.52 + 0.26 * w1 + 0.18 * w2 + 0.14 * w3)
+          const scaled = env * raw * (0.62 + 0.38 * energy)
           h = Math.max(2, Math.min(maxH, Math.round(scaled * maxH)))
-          color = dist < 0.36 ? HUD_COLORS.waveCore : dist < 0.7 ? HUD_COLORS.waveMid : HUD_COLORS.waveEdge
+          color = h >= maxH * 0.65 ? HUD_COLORS.waveCore : h >= maxH * 0.35 ? HUD_COLORS.waveMid : HUD_COLORS.waveEdge
         } else {
           // Subtle resting dots when paused/stopped
           h = dist < 0.45 ? 2 : 1

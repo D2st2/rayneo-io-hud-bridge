@@ -112,14 +112,14 @@ export class LyricsHudStore {
   readonly currentLyric = state('打开手机「连电脑」或「歌单」即可显示歌词')
   readonly currentLyricSung = state('')
   readonly currentLyricRest = state('打开手机「连电脑」或「歌单」即可显示歌词')
-  readonly currentLyricRestColor = state(0xb8ccc5)
+  readonly currentLyricRestColor = state(0x44524d)
   readonly activeLineFontSize = state(18)
   readonly nextLyric = state('滚轮切歌 · 单击暂停/播放')
   readonly next2Lyric = state('')
   readonly hudSubLine = state('滚轮切歌 · 单击暂停/播放')
   readonly hudOpacity = state(1.0)
   readonly waveCanvas = state(new WaveCanvasModel())
-  readonly waveRowHeight = state(14)
+  readonly waveRowHeight = state(18)
 
   // Layout & typography reactive states (no conditional UI branches needed!)
   readonly layoutMode = state<HudLayoutMode>('four')
@@ -396,10 +396,11 @@ export class LyricsHudStore {
 
     const isLarge = this.settings.fontScale === 'large'
     this.fontLabel.set(isLarge ? '字号：大号' : '字号：标准')
-    this.karaokeLabel.set(this.settings.karaokeSweep ? '追显：逐字扫光' : '追显：经典整行')
+    this.karaokeLabel.set(this.settings.karaokeSweep ? '追显：高反差扫光' : '追显：经典整行')
     this.waveLabel.set(this.settings.rhythmWave ? '波纹：已开启' : '波纹：已关闭')
-    this.waveRowHeight.set(this.settings.rhythmWave ? 14 : 0)
-    this.currentLyricRestColor.set(this.settings.karaokeSweep ? 0xb8ccc5 : 0xffffff)
+    this.waveRowHeight.set(this.settings.rhythmWave ? 18 : 0)
+    // Waveguide high-contrast luma: 30% dim (Y=77) for unsung vs 100% max (Y=255) for sung
+    this.currentLyricRestColor.set(this.settings.karaokeSweep ? 0x44524d : 0xffffff)
     this.syncWaveCanvasState(false)
 
     if (this.settings.layoutMode === 'four') {
@@ -408,9 +409,9 @@ export class LyricsHudStore {
       this.subFontSize.set(isLarge ? 16 : 14)
       this.prevFontSize.set(isLarge ? 14 : 13)
       this.extraFontSize.set(isLarge ? 14 : 13)
-      this.prevRowHeight.set(isLarge ? 20 : 18)
-      this.extraRowHeight.set(isLarge ? 19 : 17)
-      this.subColor.set(0xb8e6d5)
+      this.prevRowHeight.set(isLarge ? 19 : 17)
+      this.extraRowHeight.set(isLarge ? 18 : 16)
+      this.subColor.set(0x667872)
     } else if (this.settings.layoutMode === 'triple') {
       this.layoutLabel.set('当前：三行滚动')
       this.mainFontSize.set(isLarge ? 23 : 20)
@@ -419,7 +420,7 @@ export class LyricsHudStore {
       this.extraFontSize.set(12)
       this.prevRowHeight.set(22)
       this.extraRowHeight.set(0)
-      this.subColor.set(0x9fb8b0)
+      this.subColor.set(0x667872)
     } else if (this.settings.layoutMode === 'bilingual') {
       this.layoutLabel.set('当前：双语翻译')
       this.mainFontSize.set(isLarge ? 25 : 22)
@@ -428,7 +429,7 @@ export class LyricsHudStore {
       this.extraFontSize.set(12)
       this.prevRowHeight.set(0)
       this.extraRowHeight.set(0)
-      this.subColor.set(0x66f2c2)
+      this.subColor.set(0x7c928a)
     } else {
       this.layoutLabel.set('当前：双行极简')
       this.mainFontSize.set(isLarge ? 27 : 24)
@@ -437,7 +438,7 @@ export class LyricsHudStore {
       this.extraFontSize.set(12)
       this.prevRowHeight.set(0)
       this.extraRowHeight.set(0)
-      this.subColor.set(0x9fb8b0)
+      this.subColor.set(0x667872)
     }
 
     this.refreshDisplayedLyric(true)
